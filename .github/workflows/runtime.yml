@@ -1,0 +1,27 @@
+name: Runtime smoke
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PROJECT0_DB_PASSWORD: synthetic-ci-password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create empty synthetic input mount
+        run: mkdir inputs
+      - name: Build runtime
+        run: docker compose build review
+      - name: Exercise live ClamAV, OCR and pgvector
+        run: docker compose run --rm --entrypoint python review tests/runtime_smoke.py
+      - name: Stop services
+        if: always()
+        run: docker compose down

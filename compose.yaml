@@ -1,0 +1,53 @@
+services:
+  database:
+    image: pgvector/pgvector:1.0.0-pg17-bookworm
+    environment:
+      POSTGRES_DB: project0
+      POSTGRES_USER: project0
+      POSTGRES_PASSWORD: ${PROJECT0_DB_PASSWORD:?Set PROJECT0_DB_PASSWORD in your local environment}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U project0 -d project0"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - local
+  review:
+    build: .
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      PGHOST: database
+      PGDATABASE: project0
+      PGUSER: project0
+      PGPASSWORD: ${PROJECT0_DB_PASSWORD:?Set PROJECT0_DB_PASSWORD in your local environment}
+      PROJECT0_WORK_DIR: /work
+      PROJECT0_INPUT_DIR: /inputs
+    volumes:
+      - work:/work
+      - type: bind
+        source: ${PROJECT0_INPUT_DIR:-./inputs}
+        target: /inputs
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - local
+
+volumes:
+  pgdata:
+  work:
+
+networks:
+  local:
+    internal: true
