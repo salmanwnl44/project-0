@@ -1,6 +1,6 @@
 # Work environment
 
-The bootstrap works on Python 3.12 with no third-party runtime dependencies. Local scanning is available with a configured ClamAV executable. The database, OCR and model commands below are implementation targets.
+The bootstrap works on Python 3.12 with no third-party runtime dependencies. Compose provisions the scanner, qpdf, PyMuPDF, OCR, and PostgreSQL with pgvector. Direct CLI use requires the corresponding local tools and Python dependencies.
 
 ```powershell
 $env:PYTHONPATH = 'src'
@@ -67,3 +67,19 @@ The bootstrap has no third-party runtime dependencies. Lock dependencies when sc
 - **Wrong table alignment:** inspect original and deskewed regions, column header paths, continuation links, and unit scale.
 - **Stale or incomplete search:** compare candidate index IDs with committed chunks and inspect the active revision. Reconcile before publishing.
 - **Failed acceptance:** record the gate, fixture identifier, expected and actual result, versions, and the next reproducible check using synthetic or suitably redacted evidence.
+
+## Use the application
+
+1. Set a local database password using `PROJECT0_DB_PASSWORD`. Create `inputs/` or set `PROJECT0_INPUT_DIR` to an approved absolute path. The container mounts this input directory read-only. Review artifacts and the database persist in named volumes.
+2. Run `docker compose run --build --rm review demo` to exercise the synthetic workflow. To use the approved input, run `docker compose run --rm review run /inputs/review.eml`.
+3. Use the returned source ID for `review ask`. Use the run ID for `review status` or `review export <run-id> --format markdown`. Prefix these commands with `docker compose run --rm` in the containerized workflow.
+4. Use `review process <scan-id> --page 1 --page 2` to pilot selected physical pages. Run without page filters to resume or finish the same revision. DPI, OCR language, and tool version changes create a new revision.
+5. Keep the scanner signatures current by rebuilding with the refreshed official base image and checking `clamscan --version`. Runtime scanning has no external network route with the default Compose configuration.
+
+By default queries use PostgreSQL full-text search plus deterministic lexical vectors and an exact extractive fallback. A direct, approved host deployment can select installed local Ollama models via `PROJECT0_EMBED_MODEL` and `PROJECT0_ANSWER_MODEL`. The application contacts loopback only and checks the local model inventory before sending evidence. The base Compose deployment does not include an Ollama service. See [Ollama API](https://docs.ollama.com/api).
+
+## Independent reference format
+
+Store the reference separately from source material and outside version control. `review evaluate <source-id> <reference.json>` accepts a JSON object with a `cases` array. A case contains a unique `id`, `question`, optional expected `status` and expected `claims`. Each claim identifies `kind`, either exact `text` or `normalized_value` and optional `unit`, and one or more expected `citations`. For PDF evidence, match `physical_page` and optionally the precise `bbox`. An expected abstention has `status: "abstained"` and `claims: []`.
+
+The evaluator does not feed expected answers into retrieval or generation. The synthetic demo validates a direct cited lookup and an unrelated question. It does not establish acceptance of any private assessment data.

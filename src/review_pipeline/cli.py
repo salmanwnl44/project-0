@@ -8,8 +8,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+from review_pipeline.answering import ask
+from review_pipeline.catalog import read_record, reconcile
+from review_pipeline.evaluation import evaluate
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
+from review_pipeline.pipeline import demo, run_pipeline
 from review_pipeline.scanning import scan_delivery
 
 SUPPORTED_PYTHON = (3, 12)
@@ -43,27 +47,95 @@ def _doctor() -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="review")
-    subcommands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    doctor = subcommands.add_parser("doctor", help="check the local development environment")
+    doctor = commands.add_parser("doctor", help="check the local development environment")
     doctor.add_argument("--json", action="store_true", help="emit JSON")
 
-    intake = subcommands.add_parser("ingest", help="store an email and quarantine PDF bytes")
+    intake = commands.add_parser("ingest", help="store an email and quarantine PDF bytes")
     intake.add_argument("email", type=Path)
-    scan = subcommands.add_parser("scan", help="scan quarantine bytes with local ClamAV")
+    scan = commands.add_parser("scan", help="scan quarantine bytes with local ClamAV")
     scan.add_argument("delivery_id")
-
-    process = subcommands.add_parser("process", help="render and extract a verified PDF")
+    process = commands.add_parser("process", help="render and extract a verified PDF")
     process.add_argument("scan_id")
     process.add_argument("--dpi", type=int, default=200)
     process.add_argument("--language", default="eng")
     process.add_argument("--page", type=int, action="append", dest="pages")
-
-    for command in (intake, scan, process):
+    index = commands.add_parser("reconcile", help="publish a complete extraction to PostgreSQL")
+    index.add_argument("run_id")
+    query = commands.add_parser("ask", help="answer a question with persisted evidence")
+    query.add_argument("source_id")
+    query.add_argument("question")
+    score = commands.add_parser("evaluate", help="score against a local reference")
+    score.add_argument("source_id")
+    score.add_argument("reference", type=Path)
+    analyze = commands.add_parser("run", help="ingest, scan, extract, index, and optionally answer")
+    analyze.add_argument("email", type=Path)
+    analyze.add_argument("--dpi", type=int, default=200)
+    analyze.add_argument("--question", action="append", default=[])
+    synthetic = commands.add_parser("demo", help="run and evaluate a generated synthetic example")
+    status = commands.add_parser("status", help="display the saved status for a run")
+    status.add_argument("run_id")
+    export = commands.add_parser(
+        "export", help="export the recorded answer, extraction or evaluation"
+    )
+    export.add_argument("run_id")
+    export.add_argument("--format", choices=["json", "markdown"], default="json")
+    for command in (intake, scan, process, index, query, score, analyze, synthetic, status, export):
         command.add_argument("--work-dir", type=Path, default=os.environ.get("PROJECT0_WORK_DIR"))
+    return parser
 
+
+def _markdown(report: dict) -> str:
+    label = report["kind"].capitalize()
+    if report["kind"] != "answer":
+        return f"# {label} report\n\n```json\n{json.dumps(report, indent=2)}\n```"
+    lines = ["# Answer report", "", report["question"], "", f"Result: {report['status']}"]
+    for claim in report["claims"]:
+        statement = claim.get("text")
+        if not statement:
+            statement = f"{claim['normalized_value']} {claim['unit']}"
+        lines.extend(("", statement))
+        for citation in claim["citations"]:
+            if "physical_page" in citation:
+                lines.append(f"- PDF page {citation['physical_page']} · region {citation['bbox']}")
+            else:
+                lines.append(f"- Email thread entry {citation['position']}")
+    if report.get("reason"):
+        lines.extend(("", f"Reason: {report['reason']}"))
+    return "\n".join(lines)
+
+
+def _execute(args) -> dict:
+    root = args.work_dir
+    if args.command == "ingest":
+        return ingest(args.email, root)
+    if args.command == "scan":
+        return scan_delivery(args.delivery_id, root)
+    if args.command == "process":
+        return process_pdf(
+            args.scan_id, root, dpi=args.dpi, language=args.language, pages=args.pages
+        )
+    if args.command == "reconcile":
+        return reconcile(root, args.run_id)
+    if args.command == "ask":
+        return ask(root, args.source_id, args.question)
+    if args.command == "evaluate":
+        return evaluate(root, args.source_id, args.reference)
+    if args.command == "run":
+        return run_pipeline(root, args.email, args.question, dpi=args.dpi)
+    if args.command == "demo":
+        return demo(root)
+    record = read_record(root, "runs", args.run_id)
+    if args.command == "status":
+        return {key: record[key] for key in ("kind", "run_id", "status")}
+    return record
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
     args = parser.parse_args(argv)
     if args.command == "doctor":
         report = _doctor()
@@ -79,20 +151,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.work_dir is None:
         parser.error(f"{args.command} requires --work-dir or PROJECT0_WORK_DIR")
     try:
-        if args.command == "ingest":
-            receipt = ingest(args.email, args.work_dir)
-        elif args.command == "scan":
-            receipt = scan_delivery(args.delivery_id, args.work_dir)
-        else:
-            receipt = process_pdf(
-                args.scan_id, args.work_dir, dpi=args.dpi, language=args.language, pages=args.pages
-            )
-    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        receipt = _execute(args)
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"status": "failed", "error": type(error).__name__}), file=sys.stderr)
         return 1
-    print(json.dumps(receipt, sort_keys=True))
-    if args.command == "scan" and receipt["status"] != "clean":
-        return 1
-    if args.command == "process" and receipt["status"] == "partial" and args.pages is None:
-        return 1
+
+    if args.command == "export" and args.format == "markdown":
+        print(_markdown(receipt))
+    else:
+        print(json.dumps(receipt, sort_keys=True))
+    status = receipt["status"]
+    if args.command == "scan":
+        return 0 if status == "clean" else 1
+    if args.command == "process":
+        return 0 if status == "complete" or args.pages is not None else 1
+    if args.command in {"run", "evaluate", "demo"}:
+        return 0 if status in {"complete", "passed"} else 1
     return 0

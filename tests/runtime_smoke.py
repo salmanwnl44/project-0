@@ -10,6 +10,7 @@ import pymupdf
 
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
+from review_pipeline.pipeline import demo
 from review_pipeline.scanning import read_cleared_attachment, scan_delivery
 
 
@@ -64,7 +65,10 @@ def main() -> None:
             connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
             row = connection.execute("SELECT '[1,0]'::vector <=> '[1,0]'::vector").fetchone()
             assert row == (0.0,), row
-        print("Live ClamAV clean and alert, Tesseract, and PostgreSQL vector checks passed.")
+        result = demo(root)
+        assert result["status"] == "passed", result
+        assert result["synthetic_evaluation"]["passed"] == 2
+        print("Live scanning, PDF extraction, OCR, durable retrieval, and grading passed.")
 
 
 if __name__ == "__main__":

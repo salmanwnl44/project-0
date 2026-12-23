@@ -2,7 +2,7 @@
 
 Project-0 is a planned local document intelligence pipeline. It takes an approved email export, scans its PDF attachment, extracts financial evidence, and answers questions with citations and reproducible calculations.
 
-**Status:** developer bootstrap, email quarantine, quoted-thread reconstruction, and the local ClamAV scan gate are implemented. The scan gate is covered by synthetic tests. A live scanner run, PDF processing, retrieval, and acceptance remain under development.
+**Status:** local command-line pipeline implemented. Synthetic checks cover the main workflow. The supplied assessment dataset and independent grading gates remain open.
 
 ## Documentation
 
@@ -32,3 +32,19 @@ python -m review_pipeline ingest tests/fixtures/synthetic.eml --work-dir artifac
 ```
 
 The synthetic attachment exercises quarantine only. It is not a usable PDF.
+
+## Run the containerized demo
+
+Use a Docker Compose host and a writable checkout. Create an empty `inputs` directory or point `PROJECT0_INPUT_DIR` to an approved existing input directory. Set `PROJECT0_DB_PASSWORD` locally, then run:
+
+```text
+docker compose run --build --rm review demo
+```
+
+For an approved local email mounted read-only at `/inputs/review.eml`:
+
+```text
+docker compose run --rm review run /inputs/review.eml --question "What does the report say about net revenue?"
+```
+
+The `run` command records the ingest, scanner, extraction, and published revision outputs. Use the returned source ID with `review ask` and a run ID with `review export`. See [Work environment](docs/DEVELOPMENT.md) for setup, model options, and the reference manifest.

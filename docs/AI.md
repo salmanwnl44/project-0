@@ -27,3 +27,7 @@ A response carries a query ID and revision plus claims with `statement`, `scope`
 Keep prompt and model versions under review with typed-output tests. Run a fixed benchmark before changing a prompt, model, chunking rule or retriever. Track retrieval recall on required evidence, verified claim accuracy, citation accuracy, unsupported claims, appropriate abstention, and latency. Review difficult slices for rotated tables, restatements, mixed units, and contradictory messages.
 
 The private grading reference stays out of prompts, retrieval, model tuning, and public reports. Do not hard-code assessment questions or answers into runtime logic.
+
+## Implemented baseline
+
+The default mode combines full-text rank with a 384-dimensional hashed lexical feature vector. These vectors do not provide semantic model equivalence. The optional local Ollama adapter supplies model embeddings and typed proposals. The verifier returns literal cited excerpts and recomputes supported decimal operations from literal amounts. It rejects missing or incompatible operands and reports abstentions. Broader paraphrase verification, automatic financial scope resolution, and figure interpretation require additional assessment before release.

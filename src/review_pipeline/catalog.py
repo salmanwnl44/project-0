@@ -1,0 +1,259 @@
+"""Publish and query durable, reconciled evidence revisions."""
+
+import hashlib
+import json
+import os
+import re
+from importlib.resources import files
+from pathlib import Path
+
+from review_pipeline.models import embed_texts, embedding_model, tokens
+from review_pipeline.storage import digest_bytes, json_bytes
+
+
+def read_record(root: Path, group: str, identifier: str) -> dict:
+    if not re.fullmatch(r"[0-9a-f]{32}", identifier):
+        raise ValueError("invalid run identifier")
+    return json.loads((root / group / f"{identifier}.json").read_bytes())
+
+
+def connect():
+    try:
+        import psycopg
+    except ImportError as error:
+        raise RuntimeError("psycopg_unavailable") from error
+    try:
+        return psycopg.connect(os.environ.get("PROJECT0_DATABASE_URL", ""), connect_timeout=10)
+    except psycopg.Error as error:
+        raise RuntimeError("database_connection_failed") from error
+
+
+def _digest_file(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _evidence(root: Path, result: dict, delivery: dict, revision: str):
+    expected_count = result["expected_pages"]
+    units = []
+    pages = []
+    for number in range(1, expected_count + 1):
+        page = json.loads(
+            (root / "extraction" / result["revision"] / f"{number:06}.json").read_bytes()
+        )
+        if page["page"] != number:
+            raise ValueError("page census mismatch")
+        digest = page["render_sha256"]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("invalid render digest")
+        if _digest_file(root / "renders" / f"{digest}.png") != digest:
+            raise ValueError("page image no longer matches its digest")
+        details = {key: value for key, value in page.items() if key not in {"units", "words"}}
+        pages.append((revision, number, digest, json.dumps(details)))
+        for ordinal, unit in enumerate(page["units"]):
+            text = unit["text"].strip()
+            if text:
+                citation = {
+                    "physical_page": number,
+                    "printed_label": page["printed_label"],
+                    "bbox": unit["bbox"],
+                    "render_sha256": digest,
+                }
+                units.append(
+                    (
+                        revision,
+                        f"p{number}:{ordinal}",
+                        unit["kind"],
+                        number,
+                        text,
+                        json.dumps({"citation": citation, "unit": unit}),
+                    )
+                )
+
+    thread = delivery.get("thread")
+    if thread:
+        projected = thread["source"].get("projected_text")
+        part = next(
+            (
+                item
+                for item in delivery["bodies"]
+                if item["part_index"] == thread["source"].get("part_index")
+            ),
+            None,
+        )
+        document = projected if projected is not None else part["text"] if part else ""
+        for entry in thread["entries"]:
+            position = entry["position"]
+            citation = {
+                "email_id": delivery["source_id"],
+                "position": position,
+                "headers": entry["headers"],
+                "timestamp": entry["timestamp"],
+                "part_index": thread["source"].get("part_index"),
+                "representation": thread["source"].get("representation"),
+            }
+            envelope = "\n".join(f"{key}: {value}" for key, value in entry["headers"].items())
+            if envelope:
+                units.append(
+                    (
+                        revision,
+                        f"e{position}:headers",
+                        "email_header",
+                        None,
+                        envelope,
+                        json.dumps({"citation": citation}),
+                    )
+                )
+            if entry["body_span"] is None:
+                continue
+            start, end = entry["body_span"]
+            cursor = start
+            for index, line in enumerate(document[start:end].splitlines(keepends=True)):
+                stop = cursor + len(line)
+                if line.strip():
+                    units.append(
+                        (
+                            revision,
+                            f"e{position}:{index}",
+                            "email_line",
+                            None,
+                            line.strip(),
+                            json.dumps({"citation": {**citation, "body_span": [cursor, stop]}}),
+                        )
+                    )
+                cursor = stop
+    return pages, units
+
+
+def reconcile(root: Path, extraction_run: str) -> dict:
+    result = read_record(root, "runs", extraction_run)
+    if result["kind"] != "extraction" or result["status"] != "complete":
+        raise ValueError("an extraction with complete page coverage is required")
+    scan = read_record(root, "scans", result["scan_id"])
+    delivery = read_record(root, "deliveries", scan["delivery_id"])
+    source_id = result["source_id"]
+    email_id = delivery["source_id"]
+    if source_id != scan["attachment_id"] or scan["verdict"] != "clean":
+        raise ValueError("extraction scan linkage mismatch")
+    if _digest_file(root / "sources" / f"{email_id}.eml") != email_id:
+        raise ValueError("original email no longer matches its digest")
+    model = embedding_model()
+    revision = digest_bytes(
+        json_bytes(
+            {
+                "extract": result["revision"],
+                "email": email_id,
+                "embedding": model,
+                "chunk_version": 1,
+            }
+        )
+    )
+    pages, units = _evidence(root, result, delivery, revision)
+    if not units:
+        raise ValueError("no readable evidence is available")
+    vectors = embed_texts([unit[4] for unit in units], model)
+    expected = {unit[1] for unit in units}
+
+    with connect() as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(81942731)")
+        cursor.execute(files("review_pipeline").joinpath("schema.sql").read_text(encoding="utf-8"))
+        cursor.execute(
+            """
+            INSERT INTO review_revision
+                (revision,source_id,email_id,extraction_revision,embedding_model,page_count)
+                VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING
+            """,
+            (revision, source_id, email_id, result["revision"], model, len(pages)),
+        )
+        cursor.executemany(
+            "INSERT INTO review_page VALUES (%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING", pages
+        )
+        cursor.executemany(
+            "INSERT INTO review_unit VALUES (%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING",
+            units,
+        )
+        cursor.executemany(
+            """
+            INSERT INTO review_chunk (revision,id,text_content,embedding)
+            VALUES (%s,%s,%s,%s::vector) ON CONFLICT DO NOTHING
+            """,
+            [
+                (revision, unit[1], unit[4], vector)
+                for unit, vector in zip(units, vectors, strict=True)
+            ],
+        )
+        unit_ids = {
+            row[0]
+            for row in cursor.execute("SELECT id FROM review_unit WHERE revision=%s", (revision,))
+        }
+        chunk_ids = {
+            row[0]
+            for row in cursor.execute("SELECT id FROM review_chunk WHERE revision=%s", (revision,))
+        }
+        page_ids = {
+            row[0]
+            for row in cursor.execute(
+                "SELECT number FROM review_page WHERE revision=%s", (revision,)
+            )
+        }
+        if (
+            unit_ids != expected
+            or chunk_ids != expected
+            or page_ids != set(range(1, result["expected_pages"] + 1))
+        ):
+            raise ValueError("stored evidence, chunks or physical pages failed reconciliation")
+        cursor.execute(
+            """
+            INSERT INTO review_active VALUES (%s,%s)
+            ON CONFLICT (source_id) DO UPDATE SET revision=excluded.revision
+            """,
+            (source_id, revision),
+        )
+    return {
+        "status": "published",
+        "source_id": source_id,
+        "revision": revision,
+        "pages": len(pages),
+        "evidence_units": len(expected),
+        "embedding_model": model,
+        "pages_requiring_review": result["pages_requiring_review"],
+    }
+
+
+def retrieve(connection, source_id: str, question: str) -> tuple[str, list[dict]]:
+    active = connection.execute(
+        """SELECT a.revision, r.embedding_model FROM review_active a
+           JOIN review_revision r ON r.revision=a.revision WHERE a.source_id=%s""",
+        (source_id,),
+    ).fetchone()
+    if active is None:
+        raise ValueError("source has no published revision")
+    revision, model = active
+    terms = list(dict.fromkeys(tokens(question)))[:64]
+    if not terms:
+        return revision, []
+    (vector,) = embed_texts([question], model)
+    lexical = connection.execute(
+        """WITH query AS (SELECT to_tsquery('simple', %s) AS q)
+           SELECT c.id FROM review_chunk c, query
+           WHERE c.revision=%s AND c.terms @@ query.q
+           ORDER BY ts_rank_cd(c.terms, query.q) DESC,c.id LIMIT 24""",
+        (" | ".join(terms), revision),
+    ).fetchall()
+    neighbors = connection.execute(
+        """SELECT id FROM review_chunk WHERE revision=%s
+           ORDER BY embedding <=> %s::vector,id LIMIT 24""",
+        (revision, vector),
+    ).fetchall()
+    scores = {}
+    for ranks in (lexical, neighbors):
+        for index, (identifier,) in enumerate(ranks, start=1):
+            scores[identifier] = scores.get(identifier, 0) + 1 / (30 + index)
+    identifiers = sorted(scores, key=lambda key: (-scores[key], key))[:12]
+    rows = connection.execute(
+        """SELECT id, kind, text_content, details FROM review_unit
+           WHERE revision=%s AND id=ANY(%s)""",
+        (revision, identifiers),
+    )
+    by_id = {row[0]: {"id": row[0], "kind": row[1], "text": row[2], **row[3]} for row in rows}
+    return revision, [by_id[key] for key in identifiers if key in by_id]
