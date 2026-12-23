@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from review_pipeline.storage import digest_bytes, json_bytes, publish_bytes, store_blob
+from review_pipeline.threads import build_thread
 
 MAX_EMAIL_BYTES = 128 * 1024 * 1024
 
@@ -25,7 +26,7 @@ def ingest(email_path: Path, root: Path) -> dict:
         raise ValueError("email has no message headers")
 
     attachments = []
-    bodies = []
+    bodies = {}
     for index, part in enumerate(message.walk()):
         if part.is_multipart():
             continue
@@ -52,9 +53,11 @@ def ingest(email_path: Path, root: Path) -> dict:
                 }
             )
         elif disposition != "attachment" and content_type in {"text/plain", "text/html"}:
-            bodies.append(
-                {"part_index": index, "content_type": content_type, "text": part.get_content()}
-            )
+            bodies[id(part)] = {
+                "part_index": index,
+                "content_type": content_type,
+                "text": part.get_content(),
+            }
 
     delivery_id = uuid4().hex
     receipt = {
@@ -68,7 +71,8 @@ def ingest(email_path: Path, root: Path) -> dict:
         **receipt,
         "source_bytes": len(raw),
         "headers": [{"name": name, "value": str(value)} for name, value in message.items()],
-        "bodies": bodies,
+        "bodies": list(bodies.values()),
+        "thread": build_thread(message, bodies, source_id),
         "attachments": attachments,
     }
     publish_bytes(root / "deliveries" / f"{delivery_id}.json", json_bytes(metadata))

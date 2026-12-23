@@ -32,6 +32,12 @@ A Python CLI is the first entry point. The CLI invokes a local ClamAV executable
 
 Coordinates use one-based physical page numbers with a top-left origin in original page space. Preserve page dimensions and the transformation applied during rendering and deskew. Store financial values as signed decimals alongside raw strings, currency and scale. Keep structured source units canonical across overlapping chunks.
 
+## Quoted email provenance
+
+Intake preserves the original EML and decoded body alternatives. Each delivery records one canonical thread using a nonblank plain-text body when available and a deterministic text projection when the message is HTML-only. A body alternative does not become another message. The current message uses the outer MIME headers. Recognized quoted header blocks capture sender, recipient, subject and date when present. Recognized reply attributions are kept as source text. Entries follow displayed quote order. Raw sent dates are retained, and a timestamp without an explicit offset is stored without an offset.
+
+Header and body spans use zero-based Unicode character offsets and exclusive ends in the selected decoded body or the stored HTML text projection. The current message's headers come from the MIME envelope and have no body span for the header itself. The source digest, MIME part index and representation identify the text to slice. Treat ambiguous text as part of the enclosing body and retain the original alternatives for further analysis.
+
 ## Planned command surface
 
 | Command | Outcome |
