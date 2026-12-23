@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from email.message import EmailMessage
 from pathlib import Path
+from unittest.mock import patch
 
 from review_pipeline.intake import ingest
 
@@ -117,7 +118,13 @@ class ThreadTests(unittest.TestCase):
     def test_malformed_html_retains_body_without_inventing_quotes(self):
         item = message()
         item.set_content("<p>Visible text.</p><![unrecognized]>", subtype="html")
-        record = self.ingest_message(item)
+        (entry,) = self.ingest_message(item)["thread"]["entries"]
+        self.assertEqual(entry["kind"], "current")
+
+        with patch(
+            "review_pipeline.threads._HTMLProjection.feed", side_effect=ValueError("invalid HTML")
+        ):
+            record = self.ingest_message(item)
         thread = record["thread"]
         (entry,) = thread["entries"]
         self.assertEqual(thread["source"]["representation"], "decoded_body")
