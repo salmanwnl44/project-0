@@ -1,6 +1,7 @@
 """Scan quarantined attachment bytes with the local ClamAV executable."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -51,8 +52,8 @@ def _run(command: list[str], directory: Path, timeout: int) -> subprocess.Comple
     )
 
 
-def _version(executable: str, directory: Path) -> re.Match | None:
-    response = _run([executable, "--version"], directory, 15)
+def _version(command: list[str], directory: Path) -> re.Match | None:
+    response = _run([*command, "--version"], directory, 15)
     if response.returncode == 0 and not response.stderr.strip():
         return _VERSION.fullmatch(response.stdout.strip())
     return None
@@ -62,19 +63,21 @@ def _clamav(content: bytes, root: Path) -> Result:
     executable = shutil.which("clamscan")
     if not executable:
         return Result("held", "scanner_unavailable")
-    executable = str(Path(executable).resolve())
+    command = [str(Path(executable).resolve())]
+    if database := os.environ.get("PROJECT0_CLAMAV_DATABASE"):
+        command.append(f"--database={Path(database).resolve()}")
     scratch = root / "scanner-scratch"
     scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as directory:
         snapshot = Path(directory)
         try:
-            version = _version(executable, snapshot)
+            version = _version(command, snapshot)
             if version is None:
                 return Result("held", "scanner_database_unverified")
             publish_bytes(snapshot / ATTACHMENT, content)
             response = _run(
                 [
-                    executable,
+                    *command,
                     "--no-summary",
                     "--stdout",
                     "--scan-pdf=yes",
@@ -106,7 +109,7 @@ def _clamav(content: bytes, root: Path) -> Result:
                 return Result("held", "scanner_error", **meta)
             if response.stderr.strip() or result != f"{ATTACHMENT}: OK":
                 return Result("held", "scanner_response_unverified", **meta)
-            confirmed = _version(executable, snapshot)
+            confirmed = _version(command, snapshot)
             if confirmed is None or confirmed.groups() != version.groups():
                 return Result("held", "scanner_database_changed", **meta)
             return Result("clean", "scan_completed", **meta)

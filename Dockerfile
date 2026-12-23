@@ -13,7 +13,8 @@ WORKDIR /app
 COPY requirements-runtime.txt ./
 RUN pip install --no-cache-dir --only-binary=:all: -r requirements-runtime.txt \
     && mkdir -p /work /inputs \
-    && chown 10001:10001 /work
+    && chown 10001:10001 /work \
+    && chmod -R a+rX /var/lib/clamav
 COPY src ./src
 COPY tests ./tests
 USER 10001:10001

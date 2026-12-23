@@ -8,6 +8,7 @@ from pathlib import Path
 import psycopg
 import pymupdf
 
+from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
 from review_pipeline.scanning import read_cleared_attachment, scan_delivery
 
@@ -18,8 +19,11 @@ def main() -> None:
         with pymupdf.open() as pdf:
             page = pdf.new_page()
             page.insert_text((40, 60), "Synthetic runtime sample", fontsize=18)
+            image = page.get_pixmap(dpi=160).tobytes("png")
+            raster = pdf.new_page()
+            raster.insert_image(raster.rect, stream=image)
             sample = pdf.tobytes()
-            page.get_pixmap(dpi=160).save(root / "sample.png")
+            (root / "sample.png").write_bytes(image)
         mail = EmailMessage()
         mail["From"] = "fixture@example.test"
         mail["To"] = "recipient@example.test"
@@ -31,9 +35,15 @@ def main() -> None:
         delivery = ingest(path, root)
         result = scan_delivery(delivery["delivery_id"], root)
         assert result["status"] == "clean", result["attempts"]
-        scan, = result["attempts"]
+        (scan,) = result["attempts"]
         assert read_cleared_attachment(scan["scan_id"], root) == sample
         assert scan["signature_revision"]
+        pilot = process_pdf(scan["scan_id"], root, pages=[1])
+        assert pilot["status"] == "partial" and pilot["processed"] == 1, pilot
+        extraction = process_pdf(scan["scan_id"], root)
+        assert extraction["status"] == "complete" and extraction["processed"] == 2, extraction
+        assert extraction["revision"] == pilot["revision"]
+        assert extraction["evidence_units"] >= 2
 
         # The industry-standard inert antivirus test string has no executable payload.
         marker = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"

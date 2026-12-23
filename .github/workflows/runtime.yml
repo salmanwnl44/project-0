@@ -20,6 +20,8 @@ jobs:
         run: mkdir inputs
       - name: Build runtime
         run: docker compose build review
+      - name: Report installed scanner and signature version
+        run: docker compose run --rm --no-deps --entrypoint sh review -c 'clamscan --version; ls -l /var/lib/clamav'
       - name: Exercise live ClamAV, OCR and pgvector
         run: docker compose run --rm --entrypoint python review tests/runtime_smoke.py
       - name: Stop services

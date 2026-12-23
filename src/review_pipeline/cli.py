@@ -4,9 +4,11 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
+from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
 from review_pipeline.scanning import scan_delivery
 
@@ -15,6 +17,8 @@ RUNTIME_TOOLS = {
     "docker": ("docker",),
     "scanner": ("clamscan",),
     "postgres_client": ("psql",),
+    "pdf_census": ("qpdf",),
+    "ocr": ("tesseract",),
 }
 
 
@@ -51,7 +55,13 @@ def main(argv: list[str] | None = None) -> int:
     scan = subcommands.add_parser("scan", help="scan quarantine bytes with local ClamAV")
     scan.add_argument("delivery_id")
 
-    for command in (intake, scan):
+    process = subcommands.add_parser("process", help="render and extract a verified PDF")
+    process.add_argument("scan_id")
+    process.add_argument("--dpi", type=int, default=200)
+    process.add_argument("--language", default="eng")
+    process.add_argument("--page", type=int, action="append", dest="pages")
+
+    for command in (intake, scan, process):
         command.add_argument("--work-dir", type=Path, default=os.environ.get("PROJECT0_WORK_DIR"))
 
     args = parser.parse_args(argv)
@@ -71,10 +81,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "ingest":
             receipt = ingest(args.email, args.work_dir)
-        else:
+        elif args.command == "scan":
             receipt = scan_delivery(args.delivery_id, args.work_dir)
-    except (OSError, ValueError) as error:
+        else:
+            receipt = process_pdf(
+                args.scan_id, args.work_dir, dpi=args.dpi, language=args.language, pages=args.pages
+            )
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"status": "failed", "error": type(error).__name__}), file=sys.stderr)
         return 1
     print(json.dumps(receipt, sort_keys=True))
-    return 1 if args.command == "scan" and receipt["status"] != "clean" else 0
+    if args.command == "scan" and receipt["status"] != "clean":
+        return 1
+    if args.command == "process" and receipt["status"] == "partial" and args.pages is None:
+        return 1
+    return 0

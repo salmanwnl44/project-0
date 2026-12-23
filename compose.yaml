@@ -24,6 +24,7 @@ services:
       PGDATABASE: project0
       PGUSER: project0
       PGPASSWORD: ${PROJECT0_DB_PASSWORD:?Set PROJECT0_DB_PASSWORD in your local environment}
+      PROJECT0_CLAMAV_DATABASE: /var/lib/clamav
       PROJECT0_WORK_DIR: /work
       PROJECT0_INPUT_DIR: /inputs
     volumes:
