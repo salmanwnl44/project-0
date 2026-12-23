@@ -10,7 +10,7 @@ import psycopg
 import pymupdf
 
 from review_pipeline.answering import ask
-from review_pipeline.catalog import connect, reconcile
+from review_pipeline.catalog import connect, locate, reconcile
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
 from review_pipeline.pipeline import demo
@@ -109,6 +109,9 @@ def main() -> None:
         assert catalog["structured_facts"] >= 2, catalog
         typed_query = ask(root, catalog["source_id"], "Group assets 2026")
         assert typed_query["retrieved"], typed_query
+        citation = locate(catalog["source_id"], "p1:1")
+        assert citation["citation"]["physical_page"] == 1, citation
+        assert (root / citation["artifact_relative_path"]).is_file()
         query = ask(
             root,
             catalog["source_id"],

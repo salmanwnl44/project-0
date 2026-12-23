@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from review_pipeline.answering import ask
-from review_pipeline.catalog import read_record, reconcile
+from review_pipeline.catalog import locate, read_record, reconcile
 from review_pipeline.evaluation import evaluate
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
@@ -89,6 +89,10 @@ def _parser() -> argparse.ArgumentParser:
     analyze.add_argument("--question", action="append", default=[])
     analyze.add_argument("--reference", type=Path, help="independent local grading reference")
     synthetic = commands.add_parser("demo", help="run and evaluate a generated synthetic example")
+    source = commands.add_parser("locate", help="inspect one persisted source citation")
+    source.add_argument("source_id")
+    source.add_argument("evidence_id")
+    source.add_argument("--revision", help="pin the revision recorded with an older answer")
     status = commands.add_parser("status", help="display the saved status for a run")
     status.add_argument("run_id")
     export = commands.add_parser(
@@ -106,6 +110,7 @@ def _parser() -> argparse.ArgumentParser:
         score,
         analyze,
         synthetic,
+        source,
         status,
         export,
     ):
@@ -123,6 +128,12 @@ def _markdown(report: dict) -> str:
         if not statement:
             statement = f"{claim['normalized_value']} {claim['unit']}"
         lines.extend(("", statement))
+        if trace := claim.get("calculation"):
+            lines.append(f"- Operation: {trace['operation']}")
+            for operand in trace["operands"]:
+                lines.append(
+                    f"- {operand['source_id']}: {operand['raw']} → {operand['normalized']}"
+                )
         for citation in claim["citations"]:
             if "physical_page" in citation:
                 lines.append(f"- PDF page {citation['physical_page']} · region {citation['bbox']}")
@@ -170,6 +181,8 @@ def _execute(args) -> dict:
         return run_pipeline(root, args.email, args.question, dpi=args.dpi, reference=args.reference)
     if args.command == "demo":
         return demo(root)
+    if args.command == "locate":
+        return locate(args.source_id, args.evidence_id, args.revision)
     record = read_record(root, "runs", args.run_id)
     if args.command == "status":
         return {key: record[key] for key in ("kind", "run_id", "status")}

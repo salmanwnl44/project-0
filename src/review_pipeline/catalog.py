@@ -312,3 +312,50 @@ def retrieve(connection, source_id: str, question: str) -> tuple[str, list[dict]
     )
     by_id = {row[0]: {"id": row[0], "kind": row[1], "text": row[2], **row[3]} for row in rows}
     return revision, [by_id[key] for key in identifiers if key in by_id]
+
+
+def locate(source_id: str, evidence_id: str, revision: str | None = None) -> dict:
+    """Read a cited canonical unit with its source region and typed facts."""
+    if not re.fullmatch(r"[0-9a-f]{64}", source_id) or not re.fullmatch(
+        r"(?:p[1-9]\d*:\d+|e\d+:(?:headers|\d+))", evidence_id
+    ):
+        raise ValueError("invalid source or evidence identifier")
+    if revision is not None and not re.fullmatch(r"[0-9a-f]{64}", revision):
+        raise ValueError("invalid revision identifier")
+    with connect() as connection:
+        row = connection.execute(
+            """SELECT u.revision,u.kind,u.text_content,u.details FROM review_unit u
+               JOIN review_revision r ON r.revision=u.revision
+               WHERE r.source_id=%s AND u.id=%s AND u.revision=COALESCE(
+                   %s,(SELECT revision FROM review_active WHERE source_id=%s)
+               )""",
+            (source_id, evidence_id, revision, source_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("evidence does not exist in the requested revision")
+        revision, kind, text, details = row
+        facts = connection.execute(
+            """SELECT scope,period,value::text,measure,raw FROM review_fact
+               WHERE revision=%s AND unit_id=%s ORDER BY ordinal""",
+            (revision, evidence_id),
+        ).fetchall()
+    citation = details["citation"]
+    artifact = (
+        f"renders/{citation['render_sha256']}.png"
+        if "physical_page" in citation
+        else f"sources/{citation['email_id']}.eml"
+    )
+    return {
+        "status": "found",
+        "source_id": source_id,
+        "evidence_id": evidence_id,
+        "revision": revision,
+        "kind": kind,
+        "text": text,
+        **details,
+        "artifact_relative_path": artifact,
+        "facts": [
+            dict(zip(("scope", "period", "value", "unit", "raw"), fact, strict=True))
+            for fact in facts
+        ],
+    }
