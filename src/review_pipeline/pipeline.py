@@ -3,6 +3,7 @@
 from email.message import EmailMessage
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from review_pipeline.answering import ask
 from review_pipeline.catalog import reconcile
@@ -10,24 +11,43 @@ from review_pipeline.evaluation import evaluate
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
 from review_pipeline.scanning import scan_delivery
-from review_pipeline.storage import json_bytes
+from review_pipeline.storage import json_bytes, publish_bytes
 
 
-def run_pipeline(root: Path, email: Path, questions: list[str], dpi: int = 200) -> dict:
+def _record_pipeline(root: Path, result: dict) -> dict:
+    run_id = uuid4().hex
+    report = {"kind": "pipeline", "run_id": run_id, **result}
+    publish_bytes(root / "runs" / f"{run_id}.json", json_bytes(report))
+    return report
+
+
+def run_pipeline(
+    root: Path,
+    email: Path,
+    questions: list[str],
+    dpi: int = 200,
+    *,
+    reference: Path | None = None,
+) -> dict:
     delivery = ingest(email, root)
     scan = scan_delivery(delivery["delivery_id"], root)
     if scan["status"] != "clean":
-        return {"status": "held", "stage": "scan", "result": scan}
+        return _record_pipeline(root, {"status": "held", "stage": "scan", "result": scan})
+    if reference is not None and len(scan["attempts"]) != 1:
+        raise ValueError("a grading reference requires exactly one PDF attachment")
     documents = []
     for attempt in scan["attempts"]:
         extraction = process_pdf(attempt["scan_id"], root, dpi=dpi)
         if extraction["status"] != "complete":
-            return {
-                "status": "partial",
-                "stage": "extraction",
-                "result": extraction,
-                "documents": documents,
-            }
+            return _record_pipeline(
+                root,
+                {
+                    "status": "partial",
+                    "stage": "extraction",
+                    "result": extraction,
+                    "documents": documents,
+                },
+            )
         published = reconcile(root, extraction["run_id"])
         documents.append(
             {
@@ -36,12 +56,19 @@ def run_pipeline(root: Path, email: Path, questions: list[str], dpi: int = 200) 
                 "answers": [ask(root, extraction["source_id"], question) for question in questions],
             }
         )
-    return {
+    result = {
         "status": "complete",
         "delivery_id": delivery["delivery_id"],
         "documents": documents,
         "acceptance": "unproven",
     }
+    if reference is not None:
+        source_id = documents[0]["extraction"]["source_id"]
+        grading = evaluate(root, source_id, reference)
+        result["grading"] = grading
+        if grading["status"] == "failed":
+            result["status"] = "failed"
+    return _record_pipeline(root, result)
 
 
 def demo(root: Path) -> dict:
@@ -71,11 +98,6 @@ def demo(root: Path) -> dict:
         mail.add_attachment(doc, maintype="application", subtype="pdf", filename="demo.pdf")
         email_path = folder / "synthetic.eml"
         email_path.write_bytes(mail.as_bytes())
-        result = run_pipeline(root, email_path, [], dpi=160)
-        if result["status"] != "complete":
-            return result
-
-        source = result["documents"][0]["extraction"]["source_id"]
         reference = folder / "synthetic-reference.json"
         reference.write_bytes(
             json_bytes(
@@ -109,5 +131,8 @@ def demo(root: Path) -> dict:
                 }
             )
         )
-        report = evaluate(root, source, reference)
+        result = run_pipeline(root, email_path, [], dpi=160, reference=reference)
+        report = result.get("grading")
+        if report is None:
+            return result
         return {**result, "status": report["status"], "synthetic_evaluation": report}

@@ -131,7 +131,7 @@ def main() -> None:
         with connect() as connection:
             connection.execute(
                 """CREATE OR REPLACE FUNCTION smoke_reject_unit() RETURNS trigger
-                   LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'synthetic rollback test'; END; $"""
+                   LANGUAGE plpgsql AS $trigger$ BEGIN RAISE EXCEPTION 'synthetic rollback test'; END; $trigger$"""
             )
             connection.execute(
                 """CREATE TRIGGER smoke_reject BEFORE INSERT ON review_unit

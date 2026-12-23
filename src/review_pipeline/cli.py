@@ -87,6 +87,7 @@ def _parser() -> argparse.ArgumentParser:
     analyze.add_argument("email", type=Path)
     analyze.add_argument("--dpi", type=int, default=200)
     analyze.add_argument("--question", action="append", default=[])
+    analyze.add_argument("--reference", type=Path, help="independent local grading reference")
     synthetic = commands.add_parser("demo", help="run and evaluate a generated synthetic example")
     status = commands.add_parser("status", help="display the saved status for a run")
     status.add_argument("run_id")
@@ -166,7 +167,7 @@ def _execute(args) -> dict:
     if args.command == "evaluate":
         return evaluate(root, args.source_id, args.reference)
     if args.command == "run":
-        return run_pipeline(root, args.email, args.question, dpi=args.dpi)
+        return run_pipeline(root, args.email, args.question, dpi=args.dpi, reference=args.reference)
     if args.command == "demo":
         return demo(root)
     record = read_record(root, "runs", args.run_id)
