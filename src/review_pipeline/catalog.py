@@ -325,14 +325,14 @@ def retrieve(
         """WITH query AS (SELECT to_tsquery('simple', %s) AS q)
            SELECT c.id FROM review_chunk c JOIN review_unit u
            ON (u.revision,u.id)=(c.revision,c.id), query
-           WHERE c.revision=%s AND c.terms @@ query.q AND u.kind<>'email_question'
+           WHERE c.revision=%s AND c.terms @@ query.q AND u.kind NOT IN ('email_question','figure_value_candidate')
            ORDER BY ts_rank_cd(c.terms, query.q) DESC,c.id LIMIT 24""",
         (" | ".join(terms), revision),
     ).fetchall()
     neighbors = connection.execute(
         """SELECT c.id FROM review_chunk c JOIN review_unit u
            ON (u.revision,u.id)=(c.revision,c.id)
-           WHERE c.revision=%s AND u.kind<>'email_question'
+           WHERE c.revision=%s AND u.kind NOT IN ('email_question','figure_value_candidate')
            ORDER BY c.embedding <=> %s::vector,c.id LIMIT 24""",
         (revision, vector),
     ).fetchall()

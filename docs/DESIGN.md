@@ -69,3 +69,5 @@ OCR records preserve both original-page coordinates for citations and the orient
 A raster table may carry column headings from the preceding physical page when the next caption explicitly marks the same table as continued and the observed cells align with those headings. The row remains a review candidate. Its citation records the current row region and the original header page, region, and image digest. Repeated visible headers take precedence. Missing, mismatched, or ambiguous headings stay unresolved.
 
 When assessment mode is selected, numbered prompt lines remain in the persisted email audit. Their units are classified as questions and excluded from answer retrieval and claim verification so a prompt cannot serve as its own evidence. The question spans are part of the published revision identity.
+
+Visual analysis records candidate relationships only when labels and printed amounts occupy the same aligned row near an identified figure. Candidate evidence preserves separate label, amount, and caption bounds. These associations are available to reviewers and cannot serve as automatically verified answer claims.

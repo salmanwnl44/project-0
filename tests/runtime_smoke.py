@@ -10,6 +10,7 @@ import psycopg
 import pymupdf
 
 from review_pipeline.answering import ask
+from review_pipeline.audit import audit
 from review_pipeline.catalog import connect, locate, reconcile
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
@@ -51,6 +52,8 @@ def main() -> None:
                 chart = layouts.new_page()
                 chart.insert_text((40, 80), "Figure 1 Spending", fontsize=18)
                 chart.insert_text((40, 130), "Budget series GBP10", fontsize=16)
+                chart.insert_text((40, 175), "Forecast", fontsize=16)
+                chart.insert_text((230, 175), "GBP11", fontsize=16)
                 chart.draw_rect((100, 220, 190, 260), color=(0.2, 0.4, 0.8), fill=(0.2, 0.4, 0.8))
                 for source in layouts:
                     visual = pdf.new_page()
@@ -94,6 +97,7 @@ def main() -> None:
         assert any(unit["kind"] == "figure_caption" for unit in pages[4]["units"]), pages[4][
             "units"
         ]
+        assert any(unit["kind"] == "figure_value_candidate" for unit in pages[4]["units"])
         assert any("fixture@example.test" in unit["text"] for unit in pages[5]["units"])
         print(
             json.dumps(
@@ -201,6 +205,15 @@ def main() -> None:
         result = demo(root)
         assert result["status"] == "passed", result
         assert result["synthetic_evaluation"]["passed"] == 2
+        release = audit(root, result["run_id"], expected_pages=2, expected_questions=2)
+        assert release["status"] == "incomplete", release
+        assert [gate["status"] for gate in release["gates"].values()] == [
+            "passed",
+            "passed",
+            "passed",
+            "passed",
+            "unproven",
+        ], release
         print("Live scanning, PDF extraction, OCR, durable retrieval, and grading passed.")
 
 

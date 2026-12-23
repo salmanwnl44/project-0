@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from review_pipeline.answering import ask
+from review_pipeline.audit import audit
 from review_pipeline.catalog import locate, read_record, reconcile
 from review_pipeline.evaluation import evaluate
 from review_pipeline.extraction import process_pdf
@@ -85,6 +86,11 @@ def _parser() -> argparse.ArgumentParser:
     score = commands.add_parser("evaluate", help="score against a local reference")
     score.add_argument("source_id")
     score.add_argument("reference", type=Path)
+    acceptance = commands.add_parser("audit", help="verify acceptance gates for a pipeline run")
+    acceptance.add_argument("run_id")
+    acceptance.add_argument("--expected-pages", type=int)
+    acceptance.add_argument("--expected-questions", type=int)
+    acceptance.add_argument("--recovery-proof", type=Path)
     analyze = commands.add_parser("run", help="ingest, scan, extract, index, and optionally answer")
     analyze.add_argument("email", type=Path)
     analyze.add_argument("--dpi", type=int, default=200)
@@ -115,6 +121,7 @@ def _parser() -> argparse.ArgumentParser:
         query,
         calculation,
         score,
+        acceptance,
         analyze,
         synthetic,
         questions,
@@ -185,6 +192,14 @@ def _execute(args) -> dict:
         )
     if args.command == "evaluate":
         return evaluate(root, args.source_id, args.reference)
+    if args.command == "audit":
+        return audit(
+            root,
+            args.run_id,
+            expected_pages=args.expected_pages,
+            expected_questions=args.expected_questions,
+            recovery_proof=args.recovery_proof,
+        )
     if args.command == "run":
         return run_pipeline(
             root,
@@ -242,6 +257,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if status == "clean" else 1
     if args.command == "process":
         return 0 if status == "complete" or args.pages is not None else 1
-    if args.command in {"run", "evaluate", "demo"}:
+    if args.command in {"run", "evaluate", "demo", "audit"}:
         return 0 if status in {"complete", "passed"} else 1
     return 0

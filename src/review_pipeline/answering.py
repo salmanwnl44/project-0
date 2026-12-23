@@ -138,7 +138,7 @@ def _fallback(question: str, candidates: list[dict]) -> list[dict]:
     exact = [
         entry
         for entry in candidates
-        if entry["kind"] != "email_question"
+        if entry["kind"] not in {"email_question", "figure_value_candidate"}
         and terms <= _terms(entry["text"])
         and len(entry["text"]) <= 800
     ]
@@ -154,7 +154,7 @@ def verify_claims(question: str, candidates: list[dict], proposed: list[dict]) -
     sources = {
         candidate["id"]: candidate
         for candidate in candidates
-        if candidate["kind"] != "email_question"
+        if candidate["kind"] not in {"email_question", "figure_value_candidate"}
     }
     terms = _terms(question)
     claims = []

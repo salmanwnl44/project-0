@@ -161,6 +161,30 @@ def reconstruct_layout(
                 }
             )
             continue
+        if active_figure and len(cells) == 2:
+            label, value = cells
+            printed = _amount(value["text"])
+            if (
+                printed
+                and _amount(label["text"]) is None
+                and any(character.isalpha() for character in label["text"])
+            ):
+                structured.append(
+                    {
+                        "kind": "figure_value_candidate",
+                        "figure_id": active_figure[0],
+                        "caption_bbox": active_figure[1],
+                        "text": f"{label['text']} | {value['text']}",
+                        "bbox": box,
+                        "label_bbox": label["bbox"],
+                        "value_bbox": value["bbox"],
+                        "raw_value": value["text"],
+                        "candidate_value": printed,
+                        "source": words_in_row[0]["source"],
+                        "association": "positions_on_same_line",
+                    }
+                )
+                continue
         if _FOOTNOTE.match(text):
             structured.append(
                 {

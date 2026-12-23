@@ -95,3 +95,19 @@ class LayoutTests(unittest.TestCase):
         follow_words[1] = word("2", 43, 5)
         missing, _ = continued_tables({"page": 2, "units": [], "words": follow_words}, known)
         self.assertEqual(missing, [])
+
+    def test_figure_value_candidate_has_separate_printed_regions(self):
+        words = [
+            word("Figure", 10, 5),
+            word("2", 47, 5),
+            word("Budget", 63, 5),
+            word("Forecast", 10, 35),
+            word("GBP11", 150, 35),
+        ]
+        (caption, value), flags = reconstruct_layout(words)
+        self.assertEqual(value["figure_id"], "2")
+        self.assertEqual(value["caption_bbox"], caption["bbox"])
+        self.assertEqual(value["label_bbox"], [10, 35, 50, 45])
+        self.assertEqual(value["value_bbox"], [150, 35, 175, 45])
+        self.assertEqual(value["candidate_value"], {"value": "11", "unit": "GBP"})
+        self.assertIn("figure_series_and_values_require_review", flags)

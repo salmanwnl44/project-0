@@ -82,3 +82,9 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(_fallback(question, [prompt]), [])
         rejected = [{"kind": "quote", "source_id": "e0:3", "quote": "1. Net revenue"}]
         self.assertEqual(verify_claims(question, candidates, rejected), ([], 1))
+
+    def test_unverified_figure_association_is_never_a_verified_claim(self):
+        figure = {**unit("p1:0", "Forecast | GBP11"), "kind": "figure_value_candidate"}
+        self.assertEqual(_fallback("Forecast", [figure]), [])
+        claim = {"kind": "quote", "source_id": "p1:0", "quote": figure["text"]}
+        self.assertEqual(verify_claims("Forecast", [figure], [claim]), ([], 1))

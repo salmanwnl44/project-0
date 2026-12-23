@@ -18,7 +18,7 @@ from review_pipeline.layout import reconstruct_layout
 from review_pipeline.scanning import read_cleared_attachment
 from review_pipeline.storage import digest_bytes, json_bytes, publish_bytes, store_blob
 
-EXTRACTOR = "project0-pages-v4"
+EXTRACTOR = "project0-pages-v5"
 MAX_PIXELS = 30_000_000
 
 
@@ -228,6 +228,11 @@ def _page_record(pdf, number: int, settings: dict, pymupdf, tesseract: str | Non
         candidates, layout_flags = reconstruct_layout(ocr_words, page=number)
         units.extend(candidates)
         flags.extend(layout_flags)
+    if native_words:
+        native_candidates, native_flags = reconstruct_layout(native_words, page=number)
+        units.extend(unit for unit in native_candidates if unit["kind"].startswith("figure_"))
+        flags.extend(flag for flag in native_flags if flag.startswith("figure_"))
+    flags = sorted(set(flags))
     image_digest = digest_bytes(image)
     store_blob(root / "renders" / f"{image_digest}.png", image, image_digest)
     return {
