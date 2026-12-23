@@ -98,7 +98,14 @@ def demo(root: Path) -> dict:
                             "status": "abstained",
                             "claims": [],
                         },
-                    ]
+                    ],
+                    "pages": [
+                        {"page": 1, "units": [{"kind": "line", "text": "Ledger revenue £125"}]},
+                        {
+                            "page": 2,
+                            "units": [{"kind": "line", "text": "Synthetic review material"}],
+                        },
+                    ],
                 }
             )
         )

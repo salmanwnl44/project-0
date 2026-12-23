@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from review_pipeline.catalog import connect, retrieve
-from review_pipeline.financial import has_literal_amount, parse_amount, render_decimal
+from review_pipeline.financial import has_literal_amount, named_scopes, parse_amount, render_decimal
 from review_pipeline.models import propose, tokens
 from review_pipeline.storage import json_bytes, publish_bytes
 
@@ -49,7 +49,6 @@ _STOP = {
     "with",
     "you",
 }
-_SCOPE = re.compile(r"\b(core department|departmental group|group)\b", re.I)
 _CALC_WORDS = {"difference", "subtract", "sum", "ratio", "calculate", "change", "compare"}
 
 
@@ -100,10 +99,7 @@ def _verify(candidate: dict, by_id: dict, question_terms: set[str]) -> dict:
         citations.append(_citation(unit))
         trace.append({"source_id": unit["id"], "raw": raw, "normalized": render_decimal(value)})
         source_terms.update(_terms(unit["text"]))
-        scopes.update(
-            "group" if value.casefold().endswith("group") else "core_department"
-            for value in _SCOPE.findall(unit["text"])
-        )
+        scopes.update(named_scopes(unit["text"]))
     if not question_terms.intersection(source_terms):
         raise ValueError("operands are unrelated to the question")
     measures = {measure for _, measure in values}

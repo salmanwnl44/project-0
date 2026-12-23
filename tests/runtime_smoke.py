@@ -1,5 +1,6 @@
 """Live runtime checks using generated synthetic material only."""
 
+import json
 import subprocess
 import tempfile
 from email.message import EmailMessage
@@ -27,6 +28,31 @@ def main() -> None:
             image = page.get_pixmap(dpi=160).tobytes("png")
             raster = pdf.new_page()
             raster.insert_image(raster.rect, stream=image)
+            raster.set_rotation(90)
+            with pymupdf.open() as layouts:
+                table = layouts.new_page()
+                for text, x, y in (
+                    ("2026", 220, 80),
+                    ("2025", 360, 80),
+                    ("Group assets", 40, 110),
+                    ("GBP125", 211, 110),
+                    ("GBP100", 351, 110),
+                    ("Group revenue", 40, 140),
+                    ("GBP200", 211, 140),
+                    ("GBP150", 351, 140),
+                ):
+                    table.insert_text((x, y), text, fontsize=15)
+                chart = layouts.new_page()
+                chart.insert_text((40, 80), "Figure 1 Spending", fontsize=18)
+                chart.insert_text((40, 130), "Budget series GBP10", fontsize=16)
+                chart.draw_rect((100, 220, 190, 260), color=(0.2, 0.4, 0.8), fill=(0.2, 0.4, 0.8))
+                for source in layouts:
+                    visual = pdf.new_page()
+                    visual.insert_image(
+                        visual.rect, stream=source.get_pixmap(dpi=200).tobytes("png")
+                    )
+            final = pdf.new_page()
+            final.insert_text((40, 60), "Contact fixture@example.test", fontsize=18)
             sample = pdf.tobytes()
             (root / "sample.png").write_bytes(image)
         mail = EmailMessage()
@@ -46,10 +72,43 @@ def main() -> None:
         pilot = process_pdf(scan["scan_id"], root, pages=[1])
         assert pilot["status"] == "partial" and pilot["processed"] == 1, pilot
         extraction = process_pdf(scan["scan_id"], root)
-        assert extraction["status"] == "complete" and extraction["processed"] == 2, extraction
+        assert extraction["status"] == "complete" and extraction["processed"] == 5, extraction
         assert extraction["revision"] == pilot["revision"]
-        assert extraction["evidence_units"] >= 2
+        assert extraction["evidence_units"] >= 5
+        pages = [
+            json.loads(
+                (root / "extraction" / extraction["revision"] / f"{number:06}.json").read_bytes()
+            )
+            for number in range(1, 6)
+        ]
+        assert pages[1]["rotation"] == 90 and pages[1]["words"], pages[1]["review_flags"]
+        assert any(unit["kind"] == "table_row_candidate" for unit in pages[2]["units"]), pages[2][
+            "units"
+        ]
+        assert any(unit["kind"] == "figure_caption" for unit in pages[3]["units"]), pages[3][
+            "units"
+        ]
+        assert any("fixture@example.test" in unit["text"] for unit in pages[4]["units"])
+        print(
+            json.dumps(
+                {
+                    "synthetic_page_benchmark": [
+                        {
+                            "page": page["page"],
+                            "seconds": page["elapsed_seconds"],
+                            "words": len(page["words"]),
+                            "flags": page["review_flags"],
+                        }
+                        for page in pages
+                    ]
+                },
+                sort_keys=True,
+            )
+        )
         catalog = reconcile(root, extraction["run_id"])
+        assert catalog["structured_facts"] >= 2, catalog
+        typed_query = ask(root, catalog["source_id"], "Group assets 2026")
+        assert typed_query["retrieved"], typed_query
         query = ask(
             root,
             catalog["source_id"],

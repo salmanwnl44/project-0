@@ -54,3 +54,17 @@ CREATE TABLE IF NOT EXISTS review_answer (
     result jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS review_fact (
+    revision text NOT NULL,
+    unit_id text NOT NULL,
+    ordinal integer NOT NULL CHECK (ordinal >= 0),
+    scope text,
+    period text,
+    value numeric NOT NULL,
+    measure text NOT NULL,
+    raw text NOT NULL,
+    PRIMARY KEY (revision, unit_id, ordinal),
+    FOREIGN KEY (revision, unit_id) REFERENCES review_unit(revision, id)
+);
+CREATE INDEX IF NOT EXISTS review_fact_context ON review_fact (revision, scope, period);

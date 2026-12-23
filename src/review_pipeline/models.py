@@ -27,7 +27,10 @@ def tokens(text: str) -> list[str]:
 
 def embedding_model() -> str:
     model = os.environ.get("PROJECT0_EMBED_MODEL")
-    return "lexical-feature-hash-v1" if not model else f"ollama:{_local_model(model)}"
+    if not model:
+        return "lexical-feature-hash-v1"
+    target = _local_model(model)
+    return f"ollama:{target}@{_confirm_local(target)}"
 
 
 def _local_model(model: str) -> str:
@@ -49,13 +52,16 @@ def _request(route: str, data: dict | None = None) -> dict:
     return result
 
 
-def _confirm_local(model: str) -> None:
+def _confirm_local(model: str) -> str:
     names = {model, f"{model}:latest"} if ":" not in model else {model}
     for item in _request("tags").get("models", []):
         if item.get("name") in names:
             if item.get("remote_model") or item.get("remote_host") or not item.get("digest"):
                 break
-            return
+            digest = str(item["digest"]).removeprefix("sha256:")
+            if re.fullmatch(r"[0-9a-f]{64}", digest):
+                return digest
+            break
     raise ValueError("model is not installed locally")
 
 
@@ -74,8 +80,10 @@ def embed_texts(texts: list[str], model: str) -> list[str]:
     if model == "lexical-feature-hash-v1":
         vectors = [_feature_vector(text) for text in texts]
     elif model.startswith("ollama:"):
-        target = _local_model(model.removeprefix("ollama:"))
-        _confirm_local(target)
+        name, separator, digest = model.removeprefix("ollama:").partition("@")
+        target = _local_model(name)
+        if not separator or _confirm_local(target) != digest:
+            raise ValueError("local embedding revision changed")
         vectors = []
         for index in range(0, len(texts), 16):
             batch = texts[index : index + 16]

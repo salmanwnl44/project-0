@@ -7,6 +7,7 @@ import re
 from importlib.resources import files
 from pathlib import Path
 
+from review_pipeline.financial import named_periods, named_scopes, parse_amount
 from review_pipeline.models import embed_texts, embedding_model, tokens
 from review_pipeline.storage import digest_bytes, json_bytes
 
@@ -125,6 +126,33 @@ def _evidence(root: Path, result: dict, delivery: dict, revision: str):
     return pages, units
 
 
+def _typed_facts(units: list[tuple]) -> list[tuple]:
+    """Index only values present in structured table cells."""
+    facts = []
+    for revision, unit_id, kind, _, text, raw in units:
+        if kind not in {"table_row", "table_row_candidate"}:
+            continue
+        unit = json.loads(raw)["unit"]
+        scopes = named_scopes(text)
+        scope = next(iter(scopes)) if len(scopes) == 1 else None
+        for ordinal, cell in enumerate(unit.get("cells", [])):
+            original = cell.get("text")
+            if not original:
+                continue
+            header = cell.get("header", "")
+            periods = named_periods(header)
+            # Column labels repeated as row text are headings, not amounts.
+            if original.strip() == header.strip():
+                continue
+            try:
+                value, measure = parse_amount(original)
+            except ValueError:
+                continue
+            period = next(iter(periods)) if len(periods) == 1 else None
+            facts.append((revision, unit_id, ordinal, scope, period, value, measure, original))
+    return facts
+
+
 def reconcile(root: Path, extraction_run: str) -> dict:
     result = read_record(root, "runs", extraction_run)
     if result["kind"] != "extraction" or result["status"] != "complete":
@@ -144,7 +172,7 @@ def reconcile(root: Path, extraction_run: str) -> dict:
                 "extract": result["revision"],
                 "email": email_id,
                 "embedding": model,
-                "chunk_version": 1,
+                "chunk_version": 2,
             }
         )
     )
@@ -153,6 +181,7 @@ def reconcile(root: Path, extraction_run: str) -> dict:
         raise ValueError("no readable evidence is available")
     vectors = embed_texts([unit[4] for unit in units], model)
     expected = {unit[1] for unit in units}
+    facts = _typed_facts(units)
 
     with connect() as connection, connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(81942731)")
@@ -182,6 +211,16 @@ def reconcile(root: Path, extraction_run: str) -> dict:
                 for unit, vector in zip(units, vectors, strict=True)
             ],
         )
+        if facts:
+            cursor.executemany(
+                "INSERT INTO review_fact VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                facts,
+            )
+        fact_ids = set(
+            cursor.execute("SELECT unit_id,ordinal FROM review_fact WHERE revision=%s", (revision,))
+        )
+        if fact_ids != {(item[1], item[2]) for item in facts}:
+            raise ValueError("structured facts failed reconciliation")
         unit_ids = {
             row[0]
             for row in cursor.execute("SELECT id FROM review_unit WHERE revision=%s", (revision,))
@@ -215,6 +254,7 @@ def reconcile(root: Path, extraction_run: str) -> dict:
         "revision": revision,
         "pages": len(pages),
         "evidence_units": len(expected),
+        "structured_facts": len(facts),
         "embedding_model": model,
         "pages_requiring_review": result["pages_requiring_review"],
     }
@@ -245,8 +285,23 @@ def retrieve(connection, source_id: str, question: str) -> tuple[str, list[dict]
            ORDER BY embedding <=> %s::vector,id LIMIT 24""",
         (revision, vector),
     ).fetchall()
+    periods = named_periods(question)
+    scopes = named_scopes(question)
+    typed = []
+    if periods or scopes:
+        typed = connection.execute(
+            """WITH query AS (SELECT to_tsquery('simple', %s) AS q)
+               SELECT c.id FROM review_fact f JOIN review_chunk c
+               ON (c.revision,c.id)=(f.revision,f.unit_id), query
+               WHERE f.revision=%s AND c.terms @@ query.q
+                 AND (%s OR f.period=ANY(%s))
+                 AND (%s OR f.scope=ANY(%s))
+               GROUP BY c.id,c.terms,query.q
+               ORDER BY ts_rank_cd(c.terms,query.q) DESC,c.id LIMIT 24""",
+            (" | ".join(terms), revision, not periods, list(periods), not scopes, list(scopes)),
+        ).fetchall()
     scores = {}
-    for ranks in (lexical, neighbors):
+    for ranks in (lexical, neighbors, typed):
         for index, (identifier,) in enumerate(ranks, start=1):
             scores[identifier] = scores.get(identifier, 0) + 1 / (30 + index)
     identifiers = sorted(scores, key=lambda key: (-scores[key], key))[:12]

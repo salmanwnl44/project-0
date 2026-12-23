@@ -54,3 +54,21 @@ def has_literal_amount(text: str, raw: str) -> bool:
 def render_decimal(value: Decimal) -> str:
     text = format(value, "f")
     return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+_SCOPE_PATTERN = re.compile(r"\b(core department|departmental group|group)\b", re.I)
+_PERIOD_PATTERN = re.compile(r"\b((?:19|20)\d{2}(?:\s*[-–/]\s*\d{2,4})?)\b")
+
+
+def named_scopes(text: str) -> set[str]:
+    return {
+        "group" if value.casefold().endswith("group") else "core_department"
+        for value in _SCOPE_PATTERN.findall(text)
+    }
+
+
+def named_periods(text: str) -> set[str]:
+    return {
+        re.sub(r"\s+", "", value).replace("–", "-").replace("/", "-")
+        for value in _PERIOD_PATTERN.findall(text)
+    }
