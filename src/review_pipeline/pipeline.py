@@ -56,7 +56,7 @@ def run_pipeline(
                     "documents": documents,
                 },
             )
-        published = reconcile(root, extraction["run_id"])
+        published = reconcile(root, extraction["run_id"], assessment_questions=source_questions)
         documents.append(
             {
                 "extraction": extraction,

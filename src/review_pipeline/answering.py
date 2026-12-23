@@ -138,7 +138,9 @@ def _fallback(question: str, candidates: list[dict]) -> list[dict]:
     exact = [
         entry
         for entry in candidates
-        if terms <= _terms(entry["text"]) and len(entry["text"]) <= 800
+        if entry["kind"] != "email_question"
+        and terms <= _terms(entry["text"])
+        and len(entry["text"]) <= 800
     ]
     distinct = {entry["text"].casefold(): entry for entry in exact}
     # When independent excerpts differ, the deterministic fallback cannot resolve them.
@@ -149,7 +151,11 @@ def _fallback(question: str, candidates: list[dict]) -> list[dict]:
 
 
 def verify_claims(question: str, candidates: list[dict], proposed: list[dict]) -> tuple:
-    sources = {candidate["id"]: candidate for candidate in candidates}
+    sources = {
+        candidate["id"]: candidate
+        for candidate in candidates
+        if candidate["kind"] != "email_question"
+    }
     terms = _terms(question)
     claims = []
     rejected = 0

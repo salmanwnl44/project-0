@@ -71,3 +71,14 @@ class AnswerTests(unittest.TestCase):
         first, second = embed_texts(["Group revenue", "Group revenue"], "lexical-feature-hash-v1")
         self.assertEqual(first, second)
         self.assertEqual(len(first.strip("[]").split(",")), 384)
+
+    def test_assessment_prompt_is_never_answer_evidence(self):
+        prompt = {**unit("e0:3", "1. Net revenue"), "kind": "email_question"}
+        content = unit("p1:0", "Net revenue £125")
+        candidates = [prompt, content]
+        question = "Net revenue"
+        assertions = _fallback(question, candidates)
+        self.assertEqual(assertions[0]["source_id"], "p1:0")
+        self.assertEqual(_fallback(question, [prompt]), [])
+        rejected = [{"kind": "quote", "source_id": "e0:3", "quote": "1. Net revenue"}]
+        self.assertEqual(verify_claims(question, candidates, rejected), ([], 1))

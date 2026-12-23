@@ -35,7 +35,9 @@ def _digest_file(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _evidence(root: Path, result: dict, delivery: dict, revision: str):
+def _evidence(
+    root: Path, result: dict, delivery: dict, revision: str, assessment_questions: list[dict]
+):
     expected_count = result["expected_pages"]
     units = []
     pages = []
@@ -122,15 +124,29 @@ def _evidence(root: Path, result: dict, delivery: dict, revision: str):
             if entry["body_span"] is None:
                 continue
             start, end = entry["body_span"]
+            question_spans = [
+                (item["number"], *item["citation"]["body_span"])
+                for item in assessment_questions
+                if item["citation"]["position"] == position
+            ]
             cursor = start
             for index, line in enumerate(document[start:end].splitlines(keepends=True)):
                 stop = cursor + len(line)
                 if line.strip():
+                    question_number = next(
+                        (
+                            number
+                            for number, left, right in question_spans
+                            if cursor < right and left < stop
+                        ),
+                        None,
+                    )
+                    email_kind = "email_question" if question_number is not None else "email_line"
                     units.append(
                         (
                             revision,
                             f"e{position}:{index}",
-                            "email_line",
+                            email_kind,
                             None,
                             line.strip(),
                             json.dumps({"citation": {**citation, "body_span": [cursor, stop]}}),
@@ -167,7 +183,12 @@ def _typed_facts(units: list[tuple]) -> list[tuple]:
     return facts
 
 
-def reconcile(root: Path, extraction_run: str) -> dict:
+def reconcile(
+    root: Path,
+    extraction_run: str,
+    *,
+    assessment_questions: list[dict] | None = None,
+) -> dict:
     result = read_record(root, "runs", extraction_run)
     if result["kind"] != "extraction" or result["status"] != "complete":
         raise ValueError("an extraction with complete page coverage is required")
@@ -179,6 +200,9 @@ def reconcile(root: Path, extraction_run: str) -> dict:
         raise ValueError("extraction scan linkage mismatch")
     if _digest_file(root / "sources" / f"{email_id}.eml") != email_id:
         raise ValueError("original email no longer matches its digest")
+    assessment_questions = assessment_questions or []
+    if any(item["citation"]["email_id"] != email_id for item in assessment_questions):
+        raise ValueError("assessment prompt belongs to another email")
     model = embedding_model()
     revision = digest_bytes(
         json_bytes(
@@ -186,11 +210,14 @@ def reconcile(root: Path, extraction_run: str) -> dict:
                 "extract": result["revision"],
                 "email": email_id,
                 "embedding": model,
-                "chunk_version": 3,
+                "chunk_version": 4,
+                "assessment_spans": [
+                    item["citation"]["body_span"] for item in assessment_questions
+                ],
             }
         )
     )
-    pages, units = _evidence(root, result, delivery, revision)
+    pages, units = _evidence(root, result, delivery, revision, assessment_questions)
     if not units:
         raise ValueError("no readable evidence is available")
     vectors = embed_texts([unit[4] for unit in units], model)
@@ -296,14 +323,17 @@ def retrieve(
     (vector,) = embed_texts([question], model)
     lexical = connection.execute(
         """WITH query AS (SELECT to_tsquery('simple', %s) AS q)
-           SELECT c.id FROM review_chunk c, query
-           WHERE c.revision=%s AND c.terms @@ query.q
+           SELECT c.id FROM review_chunk c JOIN review_unit u
+           ON (u.revision,u.id)=(c.revision,c.id), query
+           WHERE c.revision=%s AND c.terms @@ query.q AND u.kind<>'email_question'
            ORDER BY ts_rank_cd(c.terms, query.q) DESC,c.id LIMIT 24""",
         (" | ".join(terms), revision),
     ).fetchall()
     neighbors = connection.execute(
-        """SELECT id FROM review_chunk WHERE revision=%s
-           ORDER BY embedding <=> %s::vector,id LIMIT 24""",
+        """SELECT c.id FROM review_chunk c JOIN review_unit u
+           ON (u.revision,u.id)=(c.revision,c.id)
+           WHERE c.revision=%s AND u.kind<>'email_question'
+           ORDER BY c.embedding <=> %s::vector,c.id LIMIT 24""",
         (revision, vector),
     ).fetchall()
     periods = named_periods(question)
