@@ -83,10 +83,11 @@ def run_pipeline(
             reference,
             revision=document["published"]["revision"],
             existing_answers=document["answers"],
+            extracted_questions=source_questions,
         )
         result["grading"] = grading
-        if grading["status"] == "failed":
-            result["status"] = "failed"
+        if grading["status"] != "passed":
+            result["status"] = grading["status"]
     return _record_pipeline(root, result)
 
 
@@ -113,7 +114,10 @@ def demo(root: Path) -> dict:
         mail["From"] = "fixture@example.test"
         mail["To"] = "reviewer@example.test"
         mail["Subject"] = "Synthetic review"
-        mail.set_content("This email is a generated demonstration fixture.")
+        mail.set_content(
+            "This email is a generated demonstration fixture.\n\n"
+            "1. Ledger revenue\n2. Unrecorded fisheries subsidy\n"
+        )
         mail.add_attachment(doc, maintype="application", subtype="pdf", filename="demo.pdf")
         email_path = folder / "synthetic.eml"
         email_path.write_bytes(mail.as_bytes())
@@ -121,6 +125,8 @@ def demo(root: Path) -> dict:
         reference.write_bytes(
             json_bytes(
                 {
+                    "expected_question_count": 2,
+                    "expected_page_count": 2,
                     "cases": [
                         {
                             "id": "ledger-lookup",
@@ -150,7 +156,15 @@ def demo(root: Path) -> dict:
                 }
             )
         )
-        result = run_pipeline(root, email_path, [], dpi=160, reference=reference)
+        result = run_pipeline(
+            root,
+            email_path,
+            [],
+            dpi=160,
+            reference=reference,
+            questions_from_email=True,
+            expected_questions=2,
+        )
         report = result.get("grading")
         if report is None:
             return result

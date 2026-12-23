@@ -113,3 +113,5 @@ docker compose -f compose.yaml -f compose.ai.yaml run --build --rm review run /i
 ```
 
 You can configure different installed local models with `PROJECT0_EMBED_MODEL` and `PROJECT0_ANSWER_MODEL`. The embedding model must supply 384 dimensions. The small defaults are a starting point for measured evaluation. Use the independent reference to select the final models. See the [Ollama Docker image](https://hub.docker.com/r/ollama/ollama) and [local-only mode documentation](https://docs.ollama.com/faq).
+
+For full private grading, declare `expected_question_count` and `expected_page_count` in the reference. When a run extracts the email questions, the declared reference questions must match that list in order and text after whitespace normalization. To grade structure and provenance, a page unit may include nested `unit` fields (for example table column headings and normalized amounts) and nested `citation` fields (for example a continued table's original header page). A claim may include its expected operation and operands under `calculation`. A reference that declares pages but supplies no page evidence is reported as incomplete.
