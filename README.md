@@ -1,1 +1,21 @@
 # project-0
+
+Project-0 is a planned local document intelligence pipeline. It takes an approved email export, scans its PDF attachment, extracts financial evidence, and answers questions with citations and reproducible calculations.
+
+**Status:** design and implementation planning. The pipeline and its acceptance results have yet to be built and verified.
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [Implementation plan](docs/PLAN.md) | Build order, same-day schedule, dependencies, release gates |
+| [System design](docs/DESIGN.md) | Pipeline, storage contracts, CLI, and recovery |
+| [AI design](docs/AI.md) | Model roles, retrieval, claim verification, and evaluation |
+| [Work environment](docs/DEVELOPMENT.md) | Local setup, configurations, commands, and diagnostics |
+| [Test and acceptance plan](docs/TEST_PLAN.md) | Fixture tests, independent scoring, and demo |
+| [Security](SECURITY.md) | Trust boundaries, data handling, and private reporting |
+| [Contributing](CONTRIBUTING.md) | Git workflow, review, and handoff |
+| [Code of conduct](CODE_OF_CONDUCT.md) | Standards and incident handling |
+| [Agent instructions](AGENTS.md) | Repository-specific guidance for coding agents |
+
+This repository is public. Use synthetic examples in commits, CI, issues, and pull requests. Keep real source material, extracted evidence, independent references, credentials, and runtime artifacts in approved local storage.

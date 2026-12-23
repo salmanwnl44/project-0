@@ -1,0 +1,57 @@
+# System design
+
+## Data flow
+
+```mermaid
+flowchart LR
+  E[Local email] --> Q[Immutable intake and quarantine]
+  Q --> S{Scan verdict}
+  S -->|Clean| P[PDF census and rendering]
+  S -->|Held| H[Hold receipt]
+  P --> O[OCR and structure]
+  O --> D[(PostgreSQL evidence and chunks)]
+  D --> I[Reconcile and publish revision]
+  I --> R[Retrieve evidence]
+  R --> V[Draft and verify claims]
+  V --> A[Answer and audit export]
+```
+
+A Python CLI is the first entry point. Compose runs the CLI plus PostgreSQL with pgvector and the local scanner. Extraction uses PyMuPDF and a benchmarked local OCR engine. Keep the embedding, OCR, and instruction model versions explicit and replaceable through configuration. Store large immutable objects in approved local storage and reference them from PostgreSQL.
+
+## Processing contracts
+
+| Record | Key fields and invariants |
+|---|---|
+| Delivery and message | Delivery ID, byte digest, message ID, correspondent metadata, timestamp and offset, body representation, attachment links, quoted chronology and provenance. A repeated delivery records an attempt. |
+| Attachment and scan attempt | Byte length, digest, MIME disposition, quarantine key, scanner and signature versions, limits, timestamps, verdict and diagnostics. Only a complete clean receipt for matching bytes grants parser eligibility. |
+| Revision and page | Source ID, tool and model fingerprint, original physical page number, printed label when available, dimensions, rotation, render key, extraction status and attempt. Page IDs reconcile with the physical census. |
+| Evidence unit | Canonical ID, kind, page or email source, original region, raw reading, normalized value, currency, scale, sign, row and column paths, scope, period, and parent or continuation links. |
+| Chunk and index entry | Revision, chunk ID, heading path, representation, evidence links, embedding model revision and indexed status. Every required unit links to at least one chunk. |
+| Query and claim | Query ID, active revision, ranked candidates, evidence IDs, assertion and result, calculation trace, verifier outcome, and abstention reason. |
+| Receipt | Stage, run and attempt IDs, start/end timestamps, versions, input and output digests, counts, state, and diagnostic code. |
+
+Coordinates use one-based physical page numbers with a top-left origin in original page space. Preserve page dimensions and the transformation applied during rendering and deskew. Store financial values as signed decimals alongside raw strings, currency and scale. Keep structured source units canonical across overlapping chunks.
+
+## Planned command surface
+
+| Command | Outcome |
+|---|---|
+| `review ingest <email>` | Records the delivery and immutable source ID |
+| `review scan <delivery-id>` | Produces clean or held receipts for eligible attachments |
+| `review process <source-id>` | Counts, renders, extracts, structures and checkpoints pages |
+| `review reconcile <source-id>` | Reconciles coverage and atomically publishes a complete indexed revision |
+| `review ask <source-id> "<question>"` | Returns verified claims with evidence or an explicit abstention |
+| `review status <run-id>` | Reports progress, blockers and retryable work |
+| `review export <run-id>` | Produces human-readable and JSON audit reports |
+
+Commands return a nonzero status for blocked or incomplete stage outcomes. JSON should carry a stable diagnostic code, run ID and a retryability indicator. Retrieving insufficient evidence is a normal query outcome, represented in the response schema.
+
+## Consistency and recovery
+
+- Use unique keys for bytes and canonical unit IDs and transactions for evidence plus its links. Record delivery attempts separately from deduplicated sources.
+- Acknowledge page completion after artifact checks and durable state commit. Reuse a checkpoint only when its source and stage version fingerprint match.
+- Stage index entries under a candidate revision. Publish the active revision pointer in a transaction after two-way ID reconciliation. Queries pin one revision for their lifetime.
+- Resume with new attempt records and preserve prior diagnostics. Reconcile orphaned staged artifacts after interrupted writes.
+- Model or OCR failures are visible as incomplete evidence, and a failed stage cannot mark its revision complete.
+
+See [Security](../SECURITY.md) for trust boundaries and [AI design](AI.md) for evidence and answer rules.

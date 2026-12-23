@@ -1,0 +1,30 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Python and developer tools
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# Local runtime roots
+/artifacts/
+/data/
+/inputs/
+/quarantine/
+/reports/
+/reference-private/
+/models/
+*.sqlite3
+
+# Local email exports and database backups
+*.eml
+*.mbox
+*.dump
