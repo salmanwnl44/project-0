@@ -2,7 +2,7 @@
 
 Project-0 is a planned local document intelligence pipeline. It takes an approved email export, scans its PDF attachment, extracts financial evidence, and answers questions with citations and reproducible calculations.
 
-**Status:** developer bootstrap and email quarantine are implemented. Scanning, PDF processing, retrieval, and acceptance remain under development.
+**Status:** developer bootstrap, email quarantine, and the local ClamAV scan gate are implemented. The scan gate is covered by synthetic tests. A live scanner run, PDF processing, retrieval, and acceptance remain under development.
 
 ## Documentation
 

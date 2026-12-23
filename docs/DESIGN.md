@@ -16,7 +16,7 @@ flowchart LR
   V --> A[Answer and audit export]
 ```
 
-A Python CLI is the first entry point. Compose runs the CLI plus PostgreSQL with pgvector and the local scanner. Extraction uses PyMuPDF and a benchmarked local OCR engine. Keep the embedding, OCR, and instruction model versions explicit and replaceable through configuration. Store large immutable objects in approved local storage and reference them from PostgreSQL.
+A Python CLI is the first entry point. The CLI invokes a local ClamAV executable. The Compose and PostgreSQL integration is a planned milestone. Extraction uses PyMuPDF and a benchmarked local OCR engine. Keep the embedding, OCR, and instruction model versions explicit and replaceable through configuration. Store large immutable objects in approved local storage and reference them from PostgreSQL.
 
 ## Processing contracts
 
@@ -37,7 +37,7 @@ Coordinates use one-based physical page numbers with a top-left origin in origin
 | Command | Outcome |
 |---|---|
 | `review ingest <email>` | Records the delivery and immutable source ID |
-| `review scan <delivery-id>` | Produces clean or held receipts for eligible attachments |
+| `review scan <delivery-id>` | Produces clean or held receipts for quarantined attachments |
 | `review process <source-id>` | Counts, renders, extracts, structures and checkpoints pages |
 | `review reconcile <source-id>` | Reconciles coverage and atomically publishes a complete indexed revision |
 | `review ask <source-id> "<question>"` | Returns verified claims with evidence or an explicit abstention |

@@ -1,6 +1,6 @@
 # Work environment
 
-The bootstrap works on Python 3.12 with no third-party runtime dependencies. The scanner, database, and model commands below are implementation targets.
+The bootstrap works on Python 3.12 with no third-party runtime dependencies. Local scanning is available with a configured ClamAV executable. The database, OCR and model commands below are implementation targets.
 
 ```powershell
 $env:PYTHONPATH = 'src'
@@ -26,12 +26,27 @@ On POSIX shells, use `export PYTHONPATH=src`. The work directory must support ha
 | `PROJECT0_INPUT_DIR` | Approved read-only input directory |
 | `PROJECT0_WORK_DIR` | Quarantine, renders, OCR output, manifests, and reports |
 | `PROJECT0_DATABASE_URL` | Local development database secret |
-| `PROJECT0_SCANNER_ENDPOINT` | Configured local scanner |
 | `PROJECT0_MODEL_DIR` | Local OCR, embedding, and inference assets |
 | `PROJECT0_LOG_LEVEL` | Diagnostic verbosity with source text redacted |
 | `PROJECT0_MAX_WORKERS` | Bounded parallel page processing |
 
 Validate required settings and tool availability at startup. Keep local overrides and credentials out of version control. Print diagnostic codes and readiness status without printing secret values.
+
+## Local scanner setup and smoke check
+
+Use a supported ClamAV release. Place the trusted `clamscan` executable on PATH and initialize official signatures with FreshClam. Record `clamscan --version`, then run the CLI against the synthetic intake fixture. Keep signature maintenance separate from an active acceptance run.
+
+```powershell
+$env:PYTHONPATH = 'src'
+$delivery = python -m review_pipeline ingest tests/fixtures/synthetic.eml --work-dir artifacts | ConvertFrom-Json
+python -m review_pipeline scan $delivery.delivery_id --work-dir artifacts
+```
+
+The scanner receives a private snapshot of digest-verified quarantine bytes. The receipt records engine and signature versions, byte count, limits, verdict, and diagnostic. The configured limits are 128 MiB per file, 512 MiB expanded data, 100,000 entries, recursion depth 25, maximum signature age 7 days, and a 180-second process timeout. Detection, warnings, uncertainty, missing signatures, process failures, and changes in the observed signature revision hold the attempt. The clean-read gate verifies receipt identity and rechecks the attachment digest before returning bytes to a future PDF parser. Keep the work directory writable only to the approved worker account.
+
+The checked-in suite substitutes scanner results. The smoke command above requires a real executable and signatures. The synthetic MIME attachment is clean test text and exercises intake and scanning only.
+
+See [ClamAV scanning documentation](https://docs.clamav.net/manual/Usage/Scanning.html) and the [clamscan manual](https://github.com/Cisco-Talos/clamav/blob/main/docs/man/clamscan.1.in).
 
 ## Planned developer workflow
 

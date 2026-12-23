@@ -8,11 +8,12 @@ import sys
 from pathlib import Path
 
 from review_pipeline.intake import ingest
+from review_pipeline.scanning import scan_delivery
 
 SUPPORTED_PYTHON = (3, 12)
 RUNTIME_TOOLS = {
     "docker": ("docker",),
-    "scanner": ("clamscan", "clamdscan"),
+    "scanner": ("clamscan",),
     "postgres_client": ("psql",),
 }
 
@@ -32,7 +33,6 @@ def _doctor() -> dict:
                 "PROJECT0_INPUT_DIR",
                 "PROJECT0_WORK_DIR",
                 "PROJECT0_DATABASE_URL",
-                "PROJECT0_SCANNER_ENDPOINT",
                 "PROJECT0_MODEL_DIR",
             )
         },
@@ -48,7 +48,11 @@ def main(argv: list[str] | None = None) -> int:
 
     intake = subcommands.add_parser("ingest", help="store an email and quarantine PDF bytes")
     intake.add_argument("email", type=Path)
-    intake.add_argument("--work-dir", type=Path, default=os.environ.get("PROJECT0_WORK_DIR"))
+    scan = subcommands.add_parser("scan", help="scan quarantine bytes with local ClamAV")
+    scan.add_argument("delivery_id")
+
+    for command in (intake, scan):
+        command.add_argument("--work-dir", type=Path, default=os.environ.get("PROJECT0_WORK_DIR"))
 
     args = parser.parse_args(argv)
     if args.command == "doctor":
@@ -63,11 +67,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report["bootstrap_ready"] else 1
 
     if args.work_dir is None:
-        parser.error("ingest requires --work-dir or PROJECT0_WORK_DIR")
+        parser.error(f"{args.command} requires --work-dir or PROJECT0_WORK_DIR")
     try:
-        receipt = ingest(args.email, args.work_dir)
+        if args.command == "ingest":
+            receipt = ingest(args.email, args.work_dir)
+        else:
+            receipt = scan_delivery(args.delivery_id, args.work_dir)
     except (OSError, ValueError) as error:
         print(json.dumps({"status": "failed", "error": type(error).__name__}), file=sys.stderr)
         return 1
     print(json.dumps(receipt, sort_keys=True))
-    return 0
+    return 1 if args.command == "scan" and receipt["status"] != "clean" else 0
