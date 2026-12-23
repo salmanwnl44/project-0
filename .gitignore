@@ -26,5 +26,6 @@ build/
 
 # Local email exports and database backups
 *.eml
+!tests/fixtures/*.eml
 *.mbox
 *.dump

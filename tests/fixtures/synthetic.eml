@@ -1,0 +1,17 @@
+From: Fixture Sender <sender@example.test>
+To: Fixture Recipient <recipient@example.test>
+Subject: Synthetic intake fixture
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=synthetic-fixture
+
+--synthetic-fixture
+Content-Type: text/plain; charset=utf-8
+
+This fixture contains synthetic material only.
+--synthetic-fixture
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="../../synthetic.pdf"
+Content-Transfer-Encoding: base64
+
+c3ludGhldGljIHF1YXJhbnRpbmUgZml4dHVyZQo=
+--synthetic-fixture--

@@ -2,7 +2,7 @@
 
 Project-0 is a planned local document intelligence pipeline. It takes an approved email export, scans its PDF attachment, extracts financial evidence, and answers questions with citations and reproducible calculations.
 
-**Status:** design and implementation planning. The pipeline and its acceptance results have yet to be built and verified.
+**Status:** developer bootstrap and email quarantine are implemented. Scanning, PDF processing, retrieval, and acceptance remain under development.
 
 ## Documentation
 
@@ -19,3 +19,16 @@ Project-0 is a planned local document intelligence pipeline. It takes an approve
 | [Agent instructions](AGENTS.md) | Repository-specific guidance for coding agents |
 
 This repository is public. Use synthetic examples in commits, CI, issues, and pull requests. Keep real source material, extracted evidence, independent references, credentials, and runtime artifacts in approved local storage.
+
+## Run the bootstrap
+
+From PowerShell in a checkout:
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m review_pipeline doctor --json
+python -m unittest discover -s tests -v
+python -m review_pipeline ingest tests/fixtures/synthetic.eml --work-dir artifacts
+```
+
+The synthetic attachment exercises quarantine only. It is not a usable PDF.

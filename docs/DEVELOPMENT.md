@@ -1,6 +1,15 @@
 # Work environment
 
-The commands and settings below are the implementation target. The bootstrap and application commands become usable as their milestones land.
+The bootstrap works on Python 3.12 with no third-party runtime dependencies. The scanner, database, and model commands below are implementation targets.
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m review_pipeline doctor --json
+python -m unittest discover -s tests -v
+python -m review_pipeline ingest tests/fixtures/synthetic.eml --work-dir artifacts
+```
+
+On POSIX shells, use `export PYTHONPATH=src`. The work directory must support hard links for atomic publication of immutable files. Use a local filesystem and place this directory outside the checkout for approved source data. Doctor reports only tool and configuration presence. It does not test scanner signatures or service readiness.
 
 ## Host and bootstrap
 
@@ -29,12 +38,12 @@ Validate required settings and tool availability at startup. Keep local override
 | Action | Planned command |
 |---|---|
 | Format/lint | `ruff format --check .` and `ruff check .` |
-| Unit and synthetic integration tests | `python -m pytest` |
+| Bootstrap test suite | `python -m unittest discover -s tests -v` |
 | Build/run example | `docker compose run --build --rm review demo` |
 | Inspect a run | `review status <run-id>` |
 | Export audit records | `review export <run-id>` |
 
-The first bootstrap PR should deliver `pyproject.toml`, a dependency lock, a synthetic fixture, an environment smoke check, and a minimal CLI. The Compose target should include migrations and dependency readiness checks by the end-to-end milestone.
+The bootstrap has no third-party runtime dependencies. Lock dependencies when scanner, OCR, and database integration introduces them. The Compose target should include migrations and dependency readiness checks by the end-to-end milestone.
 
 ## Troubleshooting
 
