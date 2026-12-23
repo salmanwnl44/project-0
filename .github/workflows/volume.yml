@@ -1,0 +1,23 @@
+name: Synthetic 254-page extraction
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/volume.yml'
+      - 'tests/volume_smoke.py'
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT0_DB_PASSWORD: synthetic-ci-password
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir inputs
+      - run: docker compose build review
+      - run: docker compose run --rm --no-deps --entrypoint python review tests/volume_smoke.py
