@@ -10,6 +10,7 @@ _COLUMN = re.compile(
     r"^(?:actual|budget|estimate|outturn|variance|saving(?:/excess)?|excess)$", re.I
 )
 _CAPTION = re.compile(r"^(?P<kind>figure|chart|graph|table)\s+(?P<id>[\w.\-]+)\b", re.I)
+_CONTINUED = re.compile(r"\b(?:continued\b|cont\.)", re.I)
 _FIGURE_ROLE = re.compile(r"\b(legend|series|x.axis|y.axis|source)\b", re.I)
 _FOOTNOTE = re.compile(r"^(?:notes?:|\*{1,3}\s|\[(?:\d+|[a-z])\]\s)", re.I)
 
@@ -91,7 +92,12 @@ def _fit_columns(row: list[dict], headings: list[dict]) -> list[dict] | None:
     return output if len(output) >= 2 else None
 
 
-def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
+def reconstruct_layout(
+    words: list[dict],
+    *,
+    page: int | None = None,
+    preceding: dict[str, dict] | None = None,
+) -> tuple[list[dict], list[str]]:
     """Preserve table/figure candidates without guessing unobserved relationships."""
     if not words:
         return [], []
@@ -99,6 +105,8 @@ def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
     flags = set()
     headings = []
     header_bbox = None
+    header_page = page
+    table_id = None
     active_figure = None
     for words_in_row in _groups(words):
         cells = _cells(words_in_row)
@@ -122,6 +130,15 @@ def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
             else:
                 active_figure = None
             headings = []
+            header_bbox = None
+            header_page = page
+            table_id = caption["id"] if kind == "table" else None
+            if table_id and _CONTINUED.search(text[caption.end() :]):
+                origin = (preceding or {}).get(table_id.casefold())
+                if origin is not None:
+                    headings = origin["column_headings"]
+                    header_bbox = origin["header_bbox"]
+                    header_page = origin["header_page"]
             continue
         if active_figure and layout_box[1] - active_figure[2] > 200:
             active_figure = None
@@ -159,6 +176,7 @@ def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
         if len(names) >= 2:
             headings = names
             header_bbox = box
+            header_page = page
             continue
         if not headings:
             continue
@@ -175,9 +193,46 @@ def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
                 + " | ".join(f"{measure['header']}: {measure['text']}" for measure in measures),
                 "bbox": box,
                 "header_bbox": header_bbox,
+                "header_page": header_page,
+                "table_id": table_id,
+                "column_headings": headings,
                 "cells": measures,
                 "source": words_in_row[0]["source"],
             }
         )
         flags.add("table_context_requires_review")
     return structured, sorted(flags)
+
+
+def continued_tables(page_record: dict, preceding: dict[str, dict]) -> tuple[list[dict], dict]:
+    """Return new rows for explicit continuations and unambiguous contexts for the next page."""
+    number = page_record["page"]
+    # Input contexts are rebuilt on each successive page, so a missing page or
+    # unidentified table cannot silently lend its headers to a later one.
+    recovered = []
+    original_rows = [row for row in page_record["units"] if row["kind"] == "table_row_candidate"]
+    if preceding:
+        visual = [word for word in page_record["words"] if word["source"] == "ocr"]
+        candidates, _ = reconstruct_layout(visual, page=number, preceding=preceding)
+        original_boxes = {tuple(row["bbox"]) for row in original_rows}
+        recovered = [
+            row
+            for row in candidates
+            if row["kind"] == "table_row_candidate"
+            and row["header_page"] not in {None, number}
+            and tuple(row["bbox"]) not in original_boxes
+        ]
+    contexts = {}
+    ambiguous = set()
+    for row in [*original_rows, *recovered]:
+        identifier = row.get("table_id")
+        if not identifier or not row.get("column_headings") or not row.get("header_page"):
+            continue
+        key = identifier.casefold()
+        context = {field: row[field] for field in ("column_headings", "header_bbox", "header_page")}
+        if key in contexts and contexts[key] != context:
+            ambiguous.add(key)
+        contexts[key] = context
+    for key in ambiguous:
+        contexts.pop(key, None)
+    return recovered, contexts

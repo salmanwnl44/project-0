@@ -65,3 +65,5 @@ See [Security](../SECURITY.md) for trust boundaries and [AI design](AI.md) for e
 ## Page review flags
 
 OCR records preserve both original-page coordinates for citations and the orientation-corrected layout coordinates used to infer row candidates. Candidate raster table rows preserve observed headings, amount strings, normalized values, signed units, and header regions. Figure captions and footnote candidates are recorded separately. Unverified table context, visual series, and footnote relationships remain flagged for independent review.
+
+A raster table may carry column headings from the preceding physical page when the next caption explicitly marks the same table as continued and the observed cells align with those headings. The row remains a review candidate. Its citation records the current row region and the original header page, region, and image digest. Repeated visible headers take precedence. Missing, mismatched, or ambiguous headings stay unresolved.

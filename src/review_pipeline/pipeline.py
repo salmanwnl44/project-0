@@ -6,10 +6,11 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from review_pipeline.answering import ask
-from review_pipeline.catalog import reconcile
+from review_pipeline.catalog import read_record, reconcile
 from review_pipeline.evaluation import evaluate
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
+from review_pipeline.questions import numbered_questions
 from review_pipeline.scanning import scan_delivery
 from review_pipeline.storage import json_bytes, publish_bytes
 
@@ -28,6 +29,8 @@ def run_pipeline(
     dpi: int = 200,
     *,
     reference: Path | None = None,
+    questions_from_email: bool = False,
+    expected_questions: int | None = None,
 ) -> dict:
     delivery = ingest(email, root)
     scan = scan_delivery(delivery["delivery_id"], root)
@@ -35,6 +38,11 @@ def run_pipeline(
         return _record_pipeline(root, {"status": "held", "stage": "scan", "result": scan})
     if reference is not None and len(scan["attempts"]) != 1:
         raise ValueError("a grading reference requires exactly one PDF attachment")
+    source_questions = []
+    if questions_from_email:
+        record = read_record(root, "deliveries", delivery["delivery_id"])
+        source_questions = numbered_questions(record, expected=expected_questions)
+    queries = list(dict.fromkeys([*questions, *(item["question"] for item in source_questions)]))
     documents = []
     for attempt in scan["attempts"]:
         extraction = process_pdf(attempt["scan_id"], root, dpi=dpi)
@@ -53,18 +61,29 @@ def run_pipeline(
             {
                 "extraction": extraction,
                 "published": published,
-                "answers": [ask(root, extraction["source_id"], question) for question in questions],
+                "answers": [
+                    ask(root, extraction["source_id"], question, revision=published["revision"])
+                    for question in queries
+                ],
             }
         )
     result = {
         "status": "complete",
         "delivery_id": delivery["delivery_id"],
         "documents": documents,
+        "assessment_questions": source_questions,
         "acceptance": "unproven",
     }
     if reference is not None:
         source_id = documents[0]["extraction"]["source_id"]
-        grading = evaluate(root, source_id, reference)
+        document = documents[0]
+        grading = evaluate(
+            root,
+            source_id,
+            reference,
+            revision=document["published"]["revision"],
+            existing_answers=document["answers"],
+        )
         result["grading"] = grading
         if grading["status"] == "failed":
             result["status"] = "failed"

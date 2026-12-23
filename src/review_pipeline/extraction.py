@@ -18,7 +18,7 @@ from review_pipeline.layout import reconstruct_layout
 from review_pipeline.scanning import read_cleared_attachment
 from review_pipeline.storage import digest_bytes, json_bytes, publish_bytes, store_blob
 
-EXTRACTOR = "project0-pages-v3"
+EXTRACTOR = "project0-pages-v4"
 MAX_PIXELS = 30_000_000
 
 
@@ -225,7 +225,7 @@ def _page_record(pdf, number: int, settings: dict, pymupdf, tesseract: str | Non
     # Keep visual candidates separate from native table rows and raw OCR evidence.
     ocr_words = [word for word in words if word["source"] == "ocr"]
     if ocr_words:
-        candidates, layout_flags = reconstruct_layout(ocr_words)
+        candidates, layout_flags = reconstruct_layout(ocr_words, page=number)
         units.extend(candidates)
         flags.extend(layout_flags)
     image_digest = digest_bytes(image)

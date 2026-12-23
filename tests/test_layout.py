@@ -1,6 +1,6 @@
 import unittest
 
-from review_pipeline.layout import reconstruct_layout
+from review_pipeline.layout import continued_tables, reconstruct_layout
 
 
 def word(text, left, top, width=None):
@@ -58,3 +58,40 @@ class LayoutTests(unittest.TestCase):
             word("figures", 100, 20),
         ]
         self.assertEqual(reconstruct_layout(words), ([], []))
+
+    def test_explicit_adjacent_continuation_links_original_headers(self):
+        header_words = [
+            word("Table", 10, 5),
+            word("1", 43, 5),
+            word("Financial", 55, 5),
+            word("2026", 150, 23),
+            word("2025", 250, 23),
+            word("Assets", 10, 42),
+            word("£125k", 145, 42),
+            word("£30k", 245, 42),
+        ]
+        follow_words = [
+            word("Table", 10, 5),
+            word("1", 43, 5),
+            word("(continued)", 55, 5),
+            word("Liabilities", 10, 23),
+            word("£40k", 145, 23),
+            word("£20k", 245, 23),
+        ]
+        prior_rows, _ = reconstruct_layout(header_words, page=1)
+        recovered, known = continued_tables(
+            {"page": 1, "units": prior_rows, "words": header_words}, {}
+        )
+        self.assertEqual(recovered, [])
+        follow_rows, _ = reconstruct_layout(follow_words, page=2)
+        recovered, known_again = continued_tables(
+            {"page": 2, "units": follow_rows, "words": follow_words}, known
+        )
+        (row,) = recovered
+        self.assertEqual(row["table_id"], "1")
+        self.assertEqual(row["header_page"], 1)
+        self.assertEqual([cell["header"] for cell in row["cells"]], ["2026", "2025"])
+        self.assertEqual(known_again["1"], known["1"])
+        follow_words[1] = word("2", 43, 5)
+        missing, _ = continued_tables({"page": 2, "units": [], "words": follow_words}, known)
+        self.assertEqual(missing, [])

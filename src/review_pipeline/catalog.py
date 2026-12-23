@@ -8,6 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from review_pipeline.financial import named_periods, named_scopes, parse_amount
+from review_pipeline.layout import continued_tables
 from review_pipeline.models import embed_texts, embedding_model, tokens
 from review_pipeline.storage import digest_bytes, json_bytes
 
@@ -38,6 +39,8 @@ def _evidence(root: Path, result: dict, delivery: dict, revision: str):
     expected_count = result["expected_pages"]
     units = []
     pages = []
+    previous_tables = {}
+    render_digests = {}
     for number in range(1, expected_count + 1):
         page = json.loads(
             (root / "extraction" / result["revision"] / f"{number:06}.json").read_bytes()
@@ -50,8 +53,12 @@ def _evidence(root: Path, result: dict, delivery: dict, revision: str):
         if _digest_file(root / "renders" / f"{digest}.png") != digest:
             raise ValueError("page image no longer matches its digest")
         details = {key: value for key, value in page.items() if key not in {"units", "words"}}
+        render_digests[number] = digest
+        continuations, previous_tables = continued_tables(page, previous_tables)
+        if continuations:
+            details["cross_page_table_rows"] = len(continuations)
         pages.append((revision, number, digest, json.dumps(details)))
-        for ordinal, unit in enumerate(page["units"]):
+        for ordinal, unit in enumerate([*page["units"], *continuations]):
             text = unit["text"].strip()
             if text:
                 citation = {
@@ -60,6 +67,13 @@ def _evidence(root: Path, result: dict, delivery: dict, revision: str):
                     "bbox": unit["bbox"],
                     "render_sha256": digest,
                 }
+                header_page = unit.get("header_page")
+                if header_page is not None and header_page != number:
+                    citation["header_context"] = {
+                        "physical_page": header_page,
+                        "bbox": unit["header_bbox"],
+                        "render_sha256": render_digests[header_page],
+                    }
                 units.append(
                     (
                         revision,
@@ -172,7 +186,7 @@ def reconcile(root: Path, extraction_run: str) -> dict:
                 "extract": result["revision"],
                 "email": email_id,
                 "embedding": model,
-                "chunk_version": 2,
+                "chunk_version": 3,
             }
         )
     )
@@ -260,14 +274,21 @@ def reconcile(root: Path, extraction_run: str) -> dict:
     }
 
 
-def retrieve(connection, source_id: str, question: str) -> tuple[str, list[dict]]:
+def retrieve(
+    connection,
+    source_id: str,
+    question: str,
+    revision: str | None = None,
+) -> tuple[str, list[dict]]:
     active = connection.execute(
-        """SELECT a.revision, r.embedding_model FROM review_active a
-           JOIN review_revision r ON r.revision=a.revision WHERE a.source_id=%s""",
-        (source_id,),
+        """SELECT r.revision, r.embedding_model FROM review_revision r
+           WHERE r.source_id=%s AND r.revision=COALESCE(
+               %s,(SELECT revision FROM review_active WHERE source_id=%s)
+           )""",
+        (source_id, revision, source_id),
     ).fetchone()
     if active is None:
-        raise ValueError("source has no published revision")
+        raise ValueError("source has no matching published revision")
     revision, model = active
     terms = list(dict.fromkeys(tokens(question)))[:64]
     if not terms:

@@ -14,6 +14,7 @@ from review_pipeline.evaluation import evaluate
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
 from review_pipeline.pipeline import demo, run_pipeline
+from review_pipeline.questions import numbered_questions
 from review_pipeline.scanning import scan_delivery
 
 SUPPORTED_PYTHON = (3, 12)
@@ -68,6 +69,7 @@ def _parser() -> argparse.ArgumentParser:
     query = commands.add_parser("ask", help="answer a question with persisted evidence")
     query.add_argument("source_id")
     query.add_argument("question")
+    query.add_argument("--revision", help="answer using a specific persisted revision")
     calculation = commands.add_parser("calculate", help="verify a calculation from cited evidence")
     calculation.add_argument("source_id")
     calculation.add_argument("question")
@@ -87,7 +89,12 @@ def _parser() -> argparse.ArgumentParser:
     analyze.add_argument("email", type=Path)
     analyze.add_argument("--dpi", type=int, default=200)
     analyze.add_argument("--question", action="append", default=[])
+    analyze.add_argument("--questions-from-email", action="store_true")
+    analyze.add_argument("--expected-questions", type=int)
     analyze.add_argument("--reference", type=Path, help="independent local grading reference")
+    questions = commands.add_parser("questions", help="show the current email's numbered list")
+    questions.add_argument("delivery_id")
+    questions.add_argument("--expected", type=int)
     synthetic = commands.add_parser("demo", help="run and evaluate a generated synthetic example")
     source = commands.add_parser("locate", help="inspect one persisted source citation")
     source.add_argument("source_id")
@@ -110,6 +117,7 @@ def _parser() -> argparse.ArgumentParser:
         score,
         analyze,
         synthetic,
+        questions,
         source,
         status,
         export,
@@ -157,7 +165,7 @@ def _execute(args) -> dict:
     if args.command == "reconcile":
         return reconcile(root, args.run_id)
     if args.command == "ask":
-        return ask(root, args.source_id, args.question)
+        return ask(root, args.source_id, args.question, revision=args.revision)
     if args.command == "calculate":
         operands = []
         for argument in args.operand:
@@ -178,7 +186,21 @@ def _execute(args) -> dict:
     if args.command == "evaluate":
         return evaluate(root, args.source_id, args.reference)
     if args.command == "run":
-        return run_pipeline(root, args.email, args.question, dpi=args.dpi, reference=args.reference)
+        return run_pipeline(
+            root,
+            args.email,
+            args.question,
+            dpi=args.dpi,
+            reference=args.reference,
+            questions_from_email=args.questions_from_email,
+            expected_questions=args.expected_questions,
+        )
+    if args.command == "questions":
+        delivery = read_record(root, "deliveries", args.delivery_id)
+        return {
+            "status": "found",
+            "questions": numbered_questions(delivery, expected=args.expected),
+        }
     if args.command == "demo":
         return demo(root)
     if args.command == "locate":

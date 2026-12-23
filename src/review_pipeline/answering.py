@@ -164,13 +164,20 @@ def verify_claims(question: str, candidates: list[dict], proposed: list[dict]) -
     return claims, rejected
 
 
-def ask(root: Path, source_id: str, question: str, *, calculation: dict | None = None) -> dict:
+def ask(
+    root: Path,
+    source_id: str,
+    question: str,
+    *,
+    calculation: dict | None = None,
+    revision: str | None = None,
+) -> dict:
     question = question.strip()
     if not question or len(question) > 2000 or not re.fullmatch(r"[0-9a-f]{64}", source_id):
         raise ValueError("invalid source identifier or question")
     run_id = uuid4().hex
     with connect() as connection:
-        revision, candidates = retrieve(connection, source_id, question)
+        revision, candidates = retrieve(connection, source_id, question, revision)
         if calculation is not None:
             operands = calculation["operands"]
             requested = list(dict.fromkeys(operand["source_id"] for operand in operands))

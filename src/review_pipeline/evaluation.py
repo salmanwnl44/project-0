@@ -32,11 +32,13 @@ def _matches(expected: dict, actual: dict) -> bool:
     )
 
 
-def _document_score(source_id: str, pages: list[dict]) -> dict:
+def _document_score(source_id: str, pages: list[dict], revision: str | None = None) -> dict:
     """Compare independent page and unit references with the published revision."""
     with connect() as connection:
         published = connection.execute(
-            "SELECT revision FROM review_active WHERE source_id=%s", (source_id,)
+            """SELECT revision FROM review_revision WHERE source_id=%s
+               AND revision=COALESCE(%s,(SELECT revision FROM review_active WHERE source_id=%s))""",
+            (source_id, revision, source_id),
         ).fetchone()
         if published is None:
             raise ValueError("source has no published revision")
@@ -113,7 +115,14 @@ def _document_score(source_id: str, pages: list[dict]) -> dict:
     }
 
 
-def evaluate(root: Path, source_id: str, reference: Path) -> dict:
+def evaluate(
+    root: Path,
+    source_id: str,
+    reference: Path,
+    *,
+    revision: str | None = None,
+    existing_answers: list[dict] | None = None,
+) -> dict:
     raw = reference.read_bytes()
     data = json.loads(raw)
     cases = data["cases"]
@@ -123,13 +132,21 @@ def evaluate(root: Path, source_id: str, reference: Path) -> dict:
         raise ValueError("duplicate reference case identifiers")
 
     reports = []
+    answers = {
+        answer["question"]: answer
+        for answer in (existing_answers or [])
+        if answer["source_id"] == source_id and answer["revision"] == revision
+    }
     for case in cases:
         expected = case["claims"]
         if not isinstance(expected, list):
             raise ValueError("reference claims must be a list")
         if not expected and case.get("status") != "abstained":
             raise ValueError("empty reference claims require expected abstention")
-        answer = ask(root, source_id, case["question"])
+        question = case["question"].strip()
+        answer = answers.get(question) or ask(root, source_id, question, revision=revision)
+        revision = answer["revision"]
+        answers[question] = answer
         remaining = list(answer["claims"])
         matched = 0
         for item in expected:
@@ -155,7 +172,9 @@ def evaluate(root: Path, source_id: str, reference: Path) -> dict:
         )
     passed = sum(item["passed"] for item in reports)
     document = (
-        _document_score(source_id, data["pages"]) if "pages" in data else {"status": "unproven"}
+        _document_score(source_id, data["pages"], revision)
+        if "pages" in data
+        else {"status": "unproven"}
     )
     report = {
         "kind": "evaluation",

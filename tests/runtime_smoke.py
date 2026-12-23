@@ -32,6 +32,7 @@ def main() -> None:
             with pymupdf.open() as layouts:
                 table = layouts.new_page()
                 for text, x, y in (
+                    ("Table 1 Financial position", 40, 50),
                     ("2026", 220, 80),
                     ("2025", 360, 80),
                     ("Group assets", 40, 110),
@@ -42,6 +43,11 @@ def main() -> None:
                     ("GBP150", 351, 140),
                 ):
                     table.insert_text((x, y), text, fontsize=15)
+                continuation = layouts.new_page()
+                continuation.insert_text((40, 50), "Table 1 (continued)", fontsize=15)
+                continuation.insert_text((40, 90), "Group liabilities", fontsize=15)
+                continuation.insert_text((211, 90), "GBP80", fontsize=15)
+                continuation.insert_text((351, 90), "GBP70", fontsize=15)
                 chart = layouts.new_page()
                 chart.insert_text((40, 80), "Figure 1 Spending", fontsize=18)
                 chart.insert_text((40, 130), "Budget series GBP10", fontsize=16)
@@ -72,23 +78,23 @@ def main() -> None:
         pilot = process_pdf(scan["scan_id"], root, pages=[1])
         assert pilot["status"] == "partial" and pilot["processed"] == 1, pilot
         extraction = process_pdf(scan["scan_id"], root)
-        assert extraction["status"] == "complete" and extraction["processed"] == 5, extraction
+        assert extraction["status"] == "complete" and extraction["processed"] == 6, extraction
         assert extraction["revision"] == pilot["revision"]
         assert extraction["evidence_units"] >= 5
         pages = [
             json.loads(
                 (root / "extraction" / extraction["revision"] / f"{number:06}.json").read_bytes()
             )
-            for number in range(1, 6)
+            for number in range(1, 7)
         ]
         assert pages[1]["rotation"] == 90 and pages[1]["words"], pages[1]["review_flags"]
         assert any(unit["kind"] == "table_row_candidate" for unit in pages[2]["units"]), pages[2][
             "units"
         ]
-        assert any(unit["kind"] == "figure_caption" for unit in pages[3]["units"]), pages[3][
+        assert any(unit["kind"] == "figure_caption" for unit in pages[4]["units"]), pages[4][
             "units"
         ]
-        assert any("fixture@example.test" in unit["text"] for unit in pages[4]["units"])
+        assert any("fixture@example.test" in unit["text"] for unit in pages[5]["units"])
         print(
             json.dumps(
                 {
@@ -107,6 +113,16 @@ def main() -> None:
         )
         catalog = reconcile(root, extraction["run_id"])
         assert catalog["structured_facts"] >= 2, catalog
+        with connect() as connection:
+            continued = connection.execute(
+                """SELECT id,details->'citation'->'header_context' FROM review_unit
+                   WHERE revision=%s AND page=4 AND kind='table_row_candidate'""",
+                (catalog["revision"],),
+            ).fetchone()
+            assert continued and continued[1]["physical_page"] == 3, continued
+        row_evidence = locate(catalog["source_id"], continued[0], catalog["revision"])
+        assert row_evidence["citation"]["physical_page"] == 4, row_evidence
+        assert row_evidence["facts"][0]["period"] == "2026", row_evidence
         typed_query = ask(root, catalog["source_id"], "Group assets 2026")
         assert typed_query["retrieved"], typed_query
         citation = locate(catalog["source_id"], "p1:1")
