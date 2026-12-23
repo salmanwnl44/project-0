@@ -19,6 +19,55 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _LOCAL_OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 _WORDS = re.compile(r"[^\W_]+", re.UNICODE)
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}")
+_ENDPOINTS = {"host": "http://127.0.0.1:11434", "compose": "http://ollama:11434"}
+_CLAIM_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["claims"],
+    "properties": {
+        "claims": {
+            "type": "array",
+            "maxItems": 15,
+            "items": {
+                "oneOf": [
+                    {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["kind", "source_id", "quote"],
+                        "properties": {
+                            "kind": {"const": "quote"},
+                            "source_id": {"type": "string"},
+                            "quote": {"type": "string", "minLength": 1, "maxLength": 800},
+                        },
+                    },
+                    {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["kind", "operation", "operands"],
+                        "properties": {
+                            "kind": {"const": "calculation"},
+                            "operation": {"enum": ["sum", "difference", "percent_change"]},
+                            "operands": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 8,
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["source_id", "value"],
+                                    "properties": {
+                                        "source_id": {"type": "string"},
+                                        "value": {"type": "string"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                ]
+            },
+        },
+    },
+}
 
 
 def tokens(text: str) -> list[str]:
@@ -40,13 +89,20 @@ def _local_model(model: str) -> str:
 
 
 def _request(route: str, data: dict | None = None) -> dict:
+    endpoint = _ENDPOINTS.get(os.environ.get("PROJECT0_MODEL_RUNTIME", "host"))
+    if endpoint is None:
+        raise ValueError("unknown local model runtime")
     request = urllib.request.Request(
-        f"http://127.0.0.1:11434/api/{route}",
+        f"{endpoint}/api/{route}",
         data=json.dumps(data).encode("utf-8") if data is not None else None,
         headers={"Content-Type": "application/json"},
     )
     with _LOCAL_OPEN.open(request, timeout=90) as response:
-        result = json.loads(response.read(4 * 1024 * 1024 + 1))
+        limit = 4 * 1024 * 1024
+        content = response.read(limit + 1)
+        if len(content) > limit:
+            raise ValueError("local model response exceeded the size limit")
+        result = json.loads(content)
     if not isinstance(result, dict):
         raise ValueError("invalid local model response")
     return result
@@ -124,7 +180,8 @@ def propose(question: str, candidates: list[dict]) -> dict | None:
         "chat",
         {
             "model": target,
-            "format": "json",
+            "format": _CLAIM_SCHEMA,
+            "options": {"temperature": 0},
             "stream": False,
             "messages": [
                 {"role": "system", "content": instructions},

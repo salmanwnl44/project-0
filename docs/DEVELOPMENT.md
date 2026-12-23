@@ -76,7 +76,7 @@ The bootstrap has no third-party runtime dependencies. Lock dependencies when sc
 4. Use `review process <scan-id> --page 1 --page 2` to pilot selected physical pages. Run without page filters to resume or finish the same revision. DPI, OCR language, and tool version changes create a new revision.
 5. Keep the scanner signatures current by rebuilding with the refreshed official base image and checking `clamscan --version`. Runtime scanning has no external network route with the default Compose configuration.
 
-By default queries use PostgreSQL full-text search plus deterministic lexical vectors and an exact extractive fallback. A direct, approved host deployment can select installed local Ollama models via `PROJECT0_EMBED_MODEL` and `PROJECT0_ANSWER_MODEL`. The application contacts loopback only and checks the local model inventory before sending evidence. The base Compose deployment does not include an Ollama service. See [Ollama API](https://docs.ollama.com/api).
+By default queries use PostgreSQL full-text search plus deterministic lexical vectors and an exact extractive fallback. A direct, approved host deployment can select installed local Ollama models via `PROJECT0_EMBED_MODEL` and `PROJECT0_ANSWER_MODEL`. The application checks the local model inventory before sending evidence. Host mode contacts loopback and the optional Compose mode contacts the Ollama service on the internal network. The base Compose deployment runs without a model service. See [Ollama API](https://docs.ollama.com/api).
 
 ## Independent reference format
 
@@ -93,3 +93,23 @@ For an approved local acceptance run, mount the email and independent reference 
 Use `review locate <source-id> <evidence-id>` to inspect the canonical unit, its region, structured financial facts, and the relative path to the stored page image or EML. Pass the answer's `--revision` when opening evidence from an older run. Calculation exports include the operation and the operands used.
 
 Use `review questions <delivery-id> --expected 9` to inspect the numbered questions from the current email without opening any attachment. Add `--questions-from-email --expected-questions 9` to `review run` to answer that list after a clean scan and publication. The selected questions include source spans and stay in the local run receipt. Adding an independent reference reuses completed answers to matching questions from the same pinned revision.
+
+## Enable local semantic retrieval and model-assisted answers
+
+The optional `compose.ai.yaml` overlay uses a local Ollama container with cloud features disabled. Preload its model volume in a container that has no assessment input mounted. This one-time download requires internet access.
+
+```text
+docker volume create project0-ollama-models
+docker run --name project0-model-loader -d -e OLLAMA_NO_CLOUD=1 -v project0-ollama-models:/root/.ollama ollama/ollama:0.40.25
+docker exec project0-model-loader ollama pull all-minilm:latest
+docker exec project0-model-loader ollama pull qwen2.5:1.5b
+docker stop project0-model-loader
+```
+
+Run the assessment on the isolated Compose network:
+
+```text
+docker compose -f compose.yaml -f compose.ai.yaml run --build --rm review run /inputs/review.eml --questions-from-email --expected-questions 9 --reference /inputs/reference.json
+```
+
+You can configure different installed local models with `PROJECT0_EMBED_MODEL` and `PROJECT0_ANSWER_MODEL`. The embedding model must supply 384 dimensions. The small defaults are a starting point for measured evaluation. Use the independent reference to select the final models. See the [Ollama Docker image](https://hub.docker.com/r/ollama/ollama) and [local-only mode documentation](https://docs.ollama.com/faq).
