@@ -83,3 +83,7 @@ By default queries use PostgreSQL full-text search plus deterministic lexical ve
 Store the reference separately from source material and outside version control. `review evaluate <source-id> <reference.json>` accepts a JSON object with a `cases` array. A case contains a unique `id`, `question`, optional expected `status` and expected `claims`. Each claim identifies `kind`, either exact `text` or `normalized_value` and optional `unit`, and one or more expected `citations`. For PDF evidence, match `physical_page` and optionally the precise `bbox`. An expected abstention has `status: "abstained"` and `claims: []`.
 
 The evaluator does not feed expected answers into retrieval or generation. The synthetic demo validates a direct cited lookup and an unrelated question. It does not establish acceptance of any private assessment data.
+
+For a deterministic calculation with independently selected source operands, use `review calculate <source-id> "<question>" --operation difference --operand 'p1:1=£125' --operand 'p1:2=£100'`. The values must appear literally in those persisted units. The reviewer chooses the scope and period before selecting operands.
+
+An optional `pages` array in the grading reference enables independent document coverage scoring. Each item has a physical `page` number and the complete required `units` list. An expected unit has `kind` and exact `text`, with optional `bbox`. The evaluator reports missing and unexpected pages, unit counts, precision, recall and F1 separately from answer grading.

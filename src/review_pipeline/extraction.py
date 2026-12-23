@@ -14,10 +14,11 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
+from review_pipeline.layout import reconstruct_layout
 from review_pipeline.scanning import read_cleared_attachment
 from review_pipeline.storage import digest_bytes, json_bytes, publish_bytes, store_blob
 
-EXTRACTOR = "project0-pages-v1"
+EXTRACTOR = "project0-pages-v2"
 MAX_PIXELS = 30_000_000
 
 
@@ -57,10 +58,11 @@ def _overlap(left: list, right: list) -> float:
     return area / denominator if denominator else 0
 
 
-def _native_words(page) -> list[dict]:
+def _native_words(page, rect) -> list[dict]:
     return [
         {
             "bbox": _rect(row[:4]),
+            "layout_bbox": _rect(rect(row[:4]) * page.rotation_matrix),
             "text": row[4],
             "line": list(row[5:7]),
             "source": "native",
@@ -106,13 +108,12 @@ def _ocr(page, dpi: int, pymupdf, tesseract: str, language: str) -> tuple[list[d
                 top = int(row["top"]) + pix.y
                 right = left + int(row["width"])
                 bottom = top + int(row["height"])
-                bbox = (
-                    pymupdf.Rect(left * scale, top * scale, right * scale, bottom * scale)
-                    * page.derotation_matrix
-                )
+                layout_box = pymupdf.Rect(left * scale, top * scale, right * scale, bottom * scale)
+                bbox = layout_box * page.derotation_matrix
                 words.append(
                     {
                         "bbox": _rect(bbox),
+                        "layout_bbox": _rect(layout_box),
                         "text": text,
                         "line": [int(row["block_num"]), int(row["par_num"]), int(row["line_num"])],
                         "source": "ocr",
@@ -194,7 +195,7 @@ def _page_record(pdf, number: int, settings: dict, pymupdf, tesseract: str | Non
     page = pdf[number - 1]
     started = perf_counter()
     _, image = _render(page, settings["dpi"])
-    words = _native_words(page)
+    words = _native_words(page, pymupdf.Rect)
     native_words = list(words)
     image_regions = page.get_image_info()
     rotated = page.rotation
@@ -216,11 +217,17 @@ def _page_record(pdf, number: int, settings: dict, pymupdf, tesseract: str | Non
         if image_regions:
             flags.append("visual_structure_requires_review")
     units = _lines(words)
-    if any(word["source"] == "native" for word in words):
+    if native_words:
         tables, complete = _tables(page)
         units.extend(tables)
         if not complete:
             flags.append("native_table_detection_incomplete")
+    # Keep visual candidates separate from native table rows and raw OCR evidence.
+    ocr_words = [word for word in words if word["source"] == "ocr"]
+    if ocr_words:
+        candidates, layout_flags = reconstruct_layout(ocr_words)
+        units.extend(candidates)
+        flags.extend(layout_flags)
     image_digest = digest_bytes(image)
     store_blob(root / "renders" / f"{image_digest}.png", image, image_digest)
     return {

@@ -24,6 +24,15 @@ jobs:
         run: docker compose run --rm --no-deps --entrypoint sh review -c 'clamscan --version; ls -l /var/lib/clamav'
       - name: Exercise live ClamAV, OCR and pgvector
         run: docker compose run --rm --entrypoint python review tests/runtime_smoke.py
+      - name: Verify evidence survives a database restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose run --rm review demo | tail -n 1 > /tmp/project0-demo.json
+          source_id=$(python3 -c "import json; print(json.load(open('/tmp/project0-demo.json'))['documents'][0]['extraction']['source_id'])")
+          docker compose restart database
+          docker compose run --rm review ask "$source_id" "Ledger revenue" | tail -n 1 |
+            python3 -c "import json,sys; record=json.load(sys.stdin); assert record['status']=='verified' and record['claims'][0]['citations'][0]['physical_page']==1"
       - name: Stop services
         if: always()
         run: docker compose down

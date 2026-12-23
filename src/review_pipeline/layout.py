@@ -1,0 +1,156 @@
+"""Derive inspectable structured candidates from positioned words."""
+
+import re
+from statistics import median
+
+from review_pipeline.financial import parse_amount, render_decimal
+
+_PERIOD = re.compile(r"^(?:19|20)\d{2}(?:\s*[-–/]\s*\d{2,4})?$")
+_COLUMN = re.compile(
+    r"^(?:actual|budget|estimate|outturn|variance|saving(?:/excess)?|excess)$", re.I
+)
+_CAPTION = re.compile(r"^(?P<kind>figure|chart|graph|table)\s+(?P<id>[\w.\-]+)\b", re.I)
+_FOOTNOTE = re.compile(r"^(?:notes?:|\*{1,3}\s|\[(?:\d+|[a-z])\]\s)", re.I)
+
+
+def _union(boxes: list[list[float]]) -> list[float]:
+    return [
+        min(box[0] for box in boxes),
+        min(box[1] for box in boxes),
+        max(box[2] for box in boxes),
+        max(box[3] for box in boxes),
+    ]
+
+
+def _groups(words: list[dict]) -> list[list[dict]]:
+    bands = []
+    for word in sorted(words, key=lambda item: (item["layout_bbox"][1], item["layout_bbox"][0])):
+        _, top, _, bottom = word["layout_bbox"]
+        middle = (top + bottom) / 2
+        height = max(bottom - top, 1)
+        if not bands or abs(middle - bands[-1][0]) > max(height, bands[-1][1]) * 0.48:
+            bands.append((middle, height, [word]))
+        else:
+            bands[-1][2].append(word)
+    return [row for _, _, row in bands]
+
+
+def _cells(words: list[dict]) -> list[dict]:
+    height = median(max(1, word["layout_bbox"][3] - word["layout_bbox"][1]) for word in words)
+    cells = []
+    for word in sorted(words, key=lambda item: item["layout_bbox"][0]):
+        if not cells or word["layout_bbox"][0] - cells[-1][-1]["layout_bbox"][2] >= max(
+            11, height * 1.2
+        ):
+            cells.append([word])
+        else:
+            cells[-1].append(word)
+    return [
+        {
+            "text": " ".join(word["text"] for word in cell),
+            "bbox": _union([word["bbox"] for word in cell]),
+            "layout_bbox": _union([word["layout_bbox"] for word in cell]),
+        }
+        for cell in cells
+    ]
+
+
+def _amount(text: str) -> dict | None:
+    try:
+        value, unit = parse_amount(text)
+    except ValueError:
+        return None
+    return {"value": render_decimal(value), "unit": unit}
+
+
+def _header(text: str) -> bool:
+    return bool(_PERIOD.fullmatch(text) or _COLUMN.fullmatch(text))
+
+
+def _fit_columns(row: list[dict], headings: list[dict]) -> list[dict] | None:
+    if len(row) < 3:
+        return None
+    output = []
+    occupied = set()
+    for cell in row[1:]:
+        parsed = _amount(cell["text"])
+        if parsed is None:
+            continue
+        right = cell["layout_bbox"][2]
+        center = sum(cell["layout_bbox"][::2]) / 2
+        distances = []
+        for heading in headings:
+            left, _, end, _ = heading["layout_bbox"]
+            distances.append(min(abs(right - end), abs(center - (left + end) / 2)))
+        column = min(range(len(distances)), key=distances.__getitem__)
+        if distances[column] > 25 or column in occupied:
+            return None
+        occupied.add(column)
+        output.append({**cell, "header": headings[column]["text"], **parsed})
+    return output if len(output) >= 2 else None
+
+
+def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
+    """Preserve table/figure candidates without guessing unobserved relationships."""
+    if not words:
+        return [], []
+    structured = []
+    flags = set()
+    headings = []
+    header_bbox = None
+    for words_in_row in _groups(words):
+        cells = _cells(words_in_row)
+        text = " ".join(cell["text"] for cell in cells)
+        box = _union([cell["bbox"] for cell in cells])
+        if caption := _CAPTION.match(text):
+            kind = caption["kind"].lower()
+            structured.append(
+                {
+                    "kind": f"{'table' if kind == 'table' else 'figure'}_caption",
+                    "id": caption["id"],
+                    "text": text,
+                    "bbox": box,
+                    "source": words_in_row[0]["source"],
+                }
+            )
+            if kind != "table":
+                flags.add("figure_series_and_values_require_review")
+            headings = []
+            continue
+        if _FOOTNOTE.match(text):
+            structured.append(
+                {
+                    "kind": "footnote_candidate",
+                    "text": text,
+                    "bbox": box,
+                    "source": words_in_row[0]["source"],
+                }
+            )
+            flags.add("footnote_association_requires_review")
+            continue
+        names = [cell for cell in cells if _header(cell["text"])]
+        if len(names) >= 2:
+            headings = names
+            header_bbox = box
+            continue
+        if not headings:
+            continue
+        measures = _fit_columns(cells, headings)
+        if measures is None:
+            headings = []
+            continue
+        structured.append(
+            {
+                "kind": "table_row_candidate",
+                "label": cells[0]["text"],
+                "text": cells[0]["text"]
+                + " | "
+                + " | ".join(f"{measure['header']}: {measure['text']}" for measure in measures),
+                "bbox": box,
+                "header_bbox": header_bbox,
+                "cells": measures,
+                "source": words_in_row[0]["source"],
+            }
+        )
+        flags.add("table_context_requires_review")
+    return structured, sorted(flags)

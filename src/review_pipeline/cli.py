@@ -68,6 +68,18 @@ def _parser() -> argparse.ArgumentParser:
     query = commands.add_parser("ask", help="answer a question with persisted evidence")
     query.add_argument("source_id")
     query.add_argument("question")
+    calculation = commands.add_parser("calculate", help="verify a calculation from cited evidence")
+    calculation.add_argument("source_id")
+    calculation.add_argument("question")
+    calculation.add_argument(
+        "--operation", required=True, choices=["sum", "difference", "percent_change"]
+    )
+    calculation.add_argument(
+        "--operand",
+        action="append",
+        required=True,
+        help="use evidence-id=literal amount, one argument per operand",
+    )
     score = commands.add_parser("evaluate", help="score against a local reference")
     score.add_argument("source_id")
     score.add_argument("reference", type=Path)
@@ -83,7 +95,19 @@ def _parser() -> argparse.ArgumentParser:
     )
     export.add_argument("run_id")
     export.add_argument("--format", choices=["json", "markdown"], default="json")
-    for command in (intake, scan, process, index, query, score, analyze, synthetic, status, export):
+    for command in (
+        intake,
+        scan,
+        process,
+        index,
+        query,
+        calculation,
+        score,
+        analyze,
+        synthetic,
+        status,
+        export,
+    ):
         command.add_argument("--work-dir", type=Path, default=os.environ.get("PROJECT0_WORK_DIR"))
     return parser
 
@@ -122,6 +146,23 @@ def _execute(args) -> dict:
         return reconcile(root, args.run_id)
     if args.command == "ask":
         return ask(root, args.source_id, args.question)
+    if args.command == "calculate":
+        operands = []
+        for argument in args.operand:
+            identifier, delimiter, value = argument.partition("=")
+            if not identifier or not delimiter or not value:
+                raise ValueError("expected evidence-id=literal amount")
+            operands.append({"source_id": identifier, "value": value})
+        return ask(
+            root,
+            args.source_id,
+            args.question,
+            calculation={
+                "kind": "calculation",
+                "operation": args.operation,
+                "operands": operands,
+            },
+        )
     if args.command == "evaluate":
         return evaluate(root, args.source_id, args.reference)
     if args.command == "run":

@@ -61,3 +61,7 @@ Commands return a nonzero status for blocked or incomplete stage outcomes. JSON 
 - Model or OCR failures are visible as incomplete evidence, and a failed stage cannot mark its revision complete.
 
 See [Security](../SECURITY.md) for trust boundaries and [AI design](AI.md) for evidence and answer rules.
+
+## Page review flags
+
+OCR records preserve both original-page coordinates for citations and the orientation-corrected layout coordinates used to infer row candidates. Candidate raster table rows preserve observed headings, amount strings, normalized values, signed units, and header regions. Figure captions and footnote candidates are recorded separately. Unverified table context, visual series, and footnote relationships remain flagged for independent review.

@@ -8,6 +8,8 @@ from pathlib import Path
 import psycopg
 import pymupdf
 
+from review_pipeline.answering import ask
+from review_pipeline.catalog import reconcile
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
 from review_pipeline.pipeline import demo
@@ -20,6 +22,8 @@ def main() -> None:
         with pymupdf.open() as pdf:
             page = pdf.new_page()
             page.insert_text((40, 60), "Synthetic runtime sample", fontsize=18)
+            page.insert_text((40, 94), "Current ledger margin £125", fontsize=18)
+            page.insert_text((40, 128), "Prior ledger margin £100", fontsize=18)
             image = page.get_pixmap(dpi=160).tobytes("png")
             raster = pdf.new_page()
             raster.insert_image(raster.rect, stream=image)
@@ -45,6 +49,24 @@ def main() -> None:
         assert extraction["status"] == "complete" and extraction["processed"] == 2, extraction
         assert extraction["revision"] == pilot["revision"]
         assert extraction["evidence_units"] >= 2
+        catalog = reconcile(root, extraction["run_id"])
+        query = ask(
+            root,
+            catalog["source_id"],
+            "Ledger margin difference",
+            calculation={
+                "kind": "calculation",
+                "operation": "difference",
+                "operands": [
+                    {"source_id": "p1:1", "value": "£125"},
+                    {"source_id": "p1:2", "value": "£100"},
+                ],
+            },
+        )
+        assert query["status"] == "verified", query
+        assert query["claims"][0]["normalized_value"] == "25", query
+        replay = reconcile(root, extraction["run_id"])
+        assert replay == catalog, replay
 
         # The industry-standard inert antivirus test string has no executable payload.
         marker = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
