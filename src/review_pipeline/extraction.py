@@ -18,7 +18,7 @@ from review_pipeline.layout import reconstruct_layout
 from review_pipeline.scanning import read_cleared_attachment
 from review_pipeline.storage import digest_bytes, json_bytes, publish_bytes, store_blob
 
-EXTRACTOR = "project0-pages-v2"
+EXTRACTOR = "project0-pages-v3"
 MAX_PIXELS = 30_000_000
 
 

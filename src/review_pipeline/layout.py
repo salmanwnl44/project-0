@@ -10,6 +10,7 @@ _COLUMN = re.compile(
     r"^(?:actual|budget|estimate|outturn|variance|saving(?:/excess)?|excess)$", re.I
 )
 _CAPTION = re.compile(r"^(?P<kind>figure|chart|graph|table)\s+(?P<id>[\w.\-]+)\b", re.I)
+_FIGURE_ROLE = re.compile(r"\b(legend|series|x.axis|y.axis|source)\b", re.I)
 _FOOTNOTE = re.compile(r"^(?:notes?:|\*{1,3}\s|\[(?:\d+|[a-z])\]\s)", re.I)
 
 
@@ -98,10 +99,12 @@ def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
     flags = set()
     headings = []
     header_bbox = None
+    active_figure = None
     for words_in_row in _groups(words):
         cells = _cells(words_in_row)
         text = " ".join(cell["text"] for cell in cells)
         box = _union([cell["bbox"] for cell in cells])
+        layout_box = _union([cell["layout_bbox"] for cell in cells])
         if caption := _CAPTION.match(text):
             kind = caption["kind"].lower()
             structured.append(
@@ -115,7 +118,31 @@ def reconstruct_layout(words: list[dict]) -> tuple[list[dict], list[str]]:
             )
             if kind != "table":
                 flags.add("figure_series_and_values_require_review")
+                active_figure = (caption["id"], box, layout_box[3])
+            else:
+                active_figure = None
             headings = []
+            continue
+        if active_figure and layout_box[1] - active_figure[2] > 200:
+            active_figure = None
+        if active_figure and (role := _FIGURE_ROLE.search(text)):
+            last_amount = _amount(cells[-1]["text"])
+            if last_amount is None:
+                last_amount = _amount(
+                    max(words_in_row, key=lambda word: word["layout_bbox"][2])["text"]
+                )
+            structured.append(
+                {
+                    "kind": "figure_label_candidate",
+                    "figure_id": active_figure[0],
+                    "caption_bbox": active_figure[1],
+                    "observed_role": role[0].casefold(),
+                    "candidate_value": last_amount,
+                    "text": text,
+                    "bbox": box,
+                    "source": words_in_row[0]["source"],
+                }
+            )
             continue
         if _FOOTNOTE.match(text):
             structured.append(

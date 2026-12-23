@@ -10,7 +10,7 @@ import psycopg
 import pymupdf
 
 from review_pipeline.answering import ask
-from review_pipeline.catalog import reconcile
+from review_pipeline.catalog import connect, reconcile
 from review_pipeline.extraction import process_pdf
 from review_pipeline.intake import ingest
 from review_pipeline.pipeline import demo
@@ -126,6 +126,39 @@ def main() -> None:
         assert query["claims"][0]["normalized_value"] == "25", query
         replay = reconcile(root, extraction["run_id"])
         assert replay == catalog, replay
+
+        rejected_extraction = process_pdf(scan["scan_id"], root, dpi=145)
+        with connect() as connection:
+            connection.execute(
+                """CREATE OR REPLACE FUNCTION smoke_reject_unit() RETURNS trigger
+                   LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'synthetic rollback test'; END; $"""
+            )
+            connection.execute(
+                """CREATE TRIGGER smoke_reject BEFORE INSERT ON review_unit
+                   FOR EACH ROW EXECUTE FUNCTION smoke_reject_unit()"""
+            )
+        try:
+            try:
+                reconcile(root, rejected_extraction["run_id"])
+            except psycopg.errors.RaiseException as error:
+                assert "synthetic rollback test" in str(error)
+            else:
+                raise AssertionError("transaction failed to roll back")
+            with connect() as connection:
+                active = connection.execute(
+                    "SELECT revision FROM review_active WHERE source_id=%s",
+                    (catalog["source_id"],),
+                ).fetchone()
+                assert active == (catalog["revision"],), active
+                rolled_back = connection.execute(
+                    "SELECT count(*) FROM review_revision WHERE extraction_revision=%s",
+                    (rejected_extraction["revision"],),
+                ).fetchone()
+                assert rolled_back == (0,), rolled_back
+        finally:
+            with connect() as connection:
+                connection.execute("DROP TRIGGER IF EXISTS smoke_reject ON review_unit")
+                connection.execute("DROP FUNCTION IF EXISTS smoke_reject_unit()")
 
         # The industry-standard inert antivirus test string has no executable payload.
         marker = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"

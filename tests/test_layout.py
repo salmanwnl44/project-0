@@ -33,10 +33,20 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("table_context_requires_review", flags)
 
     def test_figure_captions_are_evidence_but_values_stay_unproven(self):
-        words = [word("Figure", 10, 5), word("1", 48, 5), word("Spending", 60, 5)]
-        (caption,), flags = reconstruct_layout(words)
+        words = [
+            word("Figure", 10, 5),
+            word("1", 48, 5),
+            word("Spending", 60, 5),
+            word("Budget", 10, 30),
+            word("series", 50, 30),
+            word("GBP10", 95, 30),
+        ]
+        (caption, label), flags = reconstruct_layout(words)
         self.assertEqual(caption["kind"], "figure_caption")
         self.assertEqual(caption["id"], "1")
+        self.assertEqual(label["figure_id"], "1")
+        self.assertEqual(label["caption_bbox"], caption["bbox"])
+        self.assertEqual(label["candidate_value"], {"value": "10", "unit": "GBP"})
         self.assertIn("figure_series_and_values_require_review", flags)
 
     def test_prose_with_years_does_not_create_table(self):
